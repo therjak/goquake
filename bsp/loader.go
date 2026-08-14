@@ -5,6 +5,7 @@ package bsp
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -828,9 +829,61 @@ func loadTextures(buf *io.SectionReader, modelName string) ([]*Texture, error) {
 	t[len(t)-1] = noTextureMip  // lightmapped surfs
 	t[len(t)-2] = noTextureMip2 // SURF_DRAWTILED surfs
 
-	// TODO(therjak): animations
+	if err := handleAnimations(t); err != nil {
+		return nil, err
+	}
 
 	return t, nil
+}
+
+func index(c byte) (idx int, alt bool, err error) {
+	switch {
+	case '0' <= c && c <= '9':
+		return int(c - '0'), false, nil
+	case 'A' <= c && c <= 'J':
+		return int(c - 'A'), true, nil
+	case 'a' <= c && c <= 'j':
+		return int(c - 'a'), true, nil
+	default:
+		return 0, false, errors.New("Bad animation frame")
+	}
+}
+
+func handleAnimations(tx []*Texture) error {
+	type ani struct {
+		// we know textures have the index as the first char behind the '+'
+		// and we deal with 0-9 and A-J, so there can only be 10
+		na [10]*Texture // 0-9
+		aa [10]*Texture // A-J
+	}
+	tm := map[string]ani{}
+	for _, t := range tx {
+		if t == nil || !strings.HasPrefix(t.name, "+") {
+			continue
+		}
+		if len(t.name) < 2 {
+			return fmt.Errorf("Bad animation frame: %s", t.name)
+		}
+		idx, alt, err := index(t.name[1])
+		if err != nil {
+			return fmt.Errorf("%s: %s", err, t.name)
+		}
+		base := strings.ToLower(t.name[2:])
+		a := tm[base]
+		if alt {
+			a.aa[idx] = t
+		} else {
+			a.na[idx] = t
+		}
+		tm[base] = a
+	}
+
+	// AnimTotal
+	// AnimMin
+	// AnimMax
+	// AnimNext
+	// AlternateAnims
+	return nil
 }
 
 func loadEdgesV0(buf *io.SectionReader) ([]*MEdge, error) {
