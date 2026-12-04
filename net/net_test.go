@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"net"
+	"sync"
 	"testing"
 	"time"
 )
@@ -15,7 +16,7 @@ func TestReadAck(t *testing.T) {
 	defer c2.Close()
 	out := make(chan msg, 1)
 	acks := make(chan uint32, 1)
-	go readUDP(c1, out, acks)
+	go readUDP(c1, out, acks, nil, nil)
 
 	var buf bytes.Buffer
 	binary.Write(&buf, binary.BigEndian, uint32(8|NETFLAG_ACK))
@@ -35,7 +36,7 @@ func TestUDPReadUnreliable(t *testing.T) {
 	c2.SetDeadline(time.Time{})
 	out := make(chan msg, 1)
 	acks := make(chan uint32, 1)
-	go readUDP(c1, out, acks)
+	go readUDP(c1, out, acks, nil, nil)
 
 	var buf bytes.Buffer
 	binary.Write(&buf, binary.BigEndian, uint32(12|NETFLAG_UNRELIABLE))
@@ -99,7 +100,7 @@ func TestUDPReadReliableSinglePacket(t *testing.T) {
 	out := make(chan msg, 1)
 	acks := make(chan uint32, 1)
 	ret := make([]byte, 8) // For the ACK
-	go readUDP(c1, out, acks)
+	go readUDP(c1, out, acks, nil, nil)
 
 	var buf bytes.Buffer
 	binary.Write(&buf, binary.BigEndian, uint32(12|NETFLAG_DATA|NETFLAG_EOM))
@@ -165,7 +166,7 @@ func TestUDPReadDualMessage(t *testing.T) {
 	c2.SetDeadline(time.Time{})
 	out := make(chan msg, 4)
 	acks := make(chan uint32, 1)
-	go readUDP(c1, out, acks)
+	go readUDP(c1, out, acks, nil, nil)
 
 	go func() {
 		// For this bug to happen we need to send from a different go routine.
@@ -213,7 +214,7 @@ func TestUDPReadReliableMultiPacket(t *testing.T) {
 	out := make(chan msg, 1)
 	acks := make(chan uint32, 1)
 	ret := make([]byte, 8) // For the ACK
-	go readUDP(c1, out, acks)
+	go readUDP(c1, out, acks, nil, nil)
 
 	var buf bytes.Buffer
 	binary.Write(&buf, binary.BigEndian, uint32(12|NETFLAG_DATA))
@@ -255,12 +256,13 @@ func TestUDPWriteUnreliable(t *testing.T) {
 	defer c2.Close()
 	c1.SetDeadline(time.Time{})
 	c2.SetDeadline(time.Time{})
-	in := make(chan msg, 1)
+	reliableIn := make(chan msg, 1)
+	unreliableIn := make(chan msg, 1)
 	acks := make(chan uint32, 1)
-	canWrite := make(chan bool, 1)
-	go writeUDP(c1, in, acks, canWrite)
+	defer close(acks)
+	go writeUDP(c1, reliableIn, unreliableIn, acks, nil, nil, nil)
 
-	in <- msg{data: []byte{2, 1, 2, 45, 5}}
+	unreliableIn <- msg{data: []byte{2, 1, 2, 45, 5}}
 	got := make([]byte, 50)
 	i, err := c2.Read(got)
 	if err != nil {
@@ -274,7 +276,7 @@ func TestUDPWriteUnreliable(t *testing.T) {
 		t.Errorf("Got wrong message: want %v, got %v", want, got[:i])
 	}
 
-	in <- msg{data: []byte{2, 84, 212, 43}}
+	unreliableIn <- msg{data: []byte{2, 84, 212, 43}}
 	i, err = c2.Read(got)
 	if err != nil {
 		t.Fatalf("Could not read from connection: %v", err)
@@ -293,12 +295,13 @@ func TestUDPWriteReliable(t *testing.T) {
 	defer c2.Close()
 	c1.SetDeadline(time.Time{})
 	c2.SetDeadline(time.Time{})
-	in := make(chan msg, 1)
+	reliableIn := make(chan msg, 1)
+	unreliableIn := make(chan msg, 1)
 	acks := make(chan uint32, 1)
-	canWrite := make(chan bool, 1)
-	go writeUDP(c1, in, acks, canWrite)
+	defer close(acks)
+	go writeUDP(c1, reliableIn, unreliableIn, acks, nil, nil, nil)
 
-	in <- msg{data: []byte{1, 1, 2, 45, 5}}
+	reliableIn <- msg{data: []byte{1, 1, 2, 45, 5}}
 	got := make([]byte, 50)
 	i, err := c2.Read(got)
 	if err != nil {
@@ -312,13 +315,10 @@ func TestUDPWriteReliable(t *testing.T) {
 	if !bytes.Equal(want, got[:i]) {
 		t.Errorf("Got wrong message: want %v, got %v", want, got[:i])
 	}
+	// Queue next reliable message while first is still unacked; it must wait for ACK.
+	reliableIn <- msg{data: []byte{1, 84, 212, 43}}
 	acks <- 0 // ack the sequence 0,0,0,0
-	next := <-canWrite
-	if !next {
-		t.Fatal("canWrite did return false")
-	}
 
-	in <- msg{data: []byte{1, 84, 212, 43}}
 	i, err = c2.Read(got)
 	if err != nil {
 		t.Fatalf("Could not read from connection: %v", err)
@@ -331,12 +331,494 @@ func TestUDPWriteReliable(t *testing.T) {
 		t.Errorf("Got wrong message: want %v, got %v", want, got[:i])
 	}
 	acks <- 1 // ack the 0,0,0,1
-	next = <-canWrite
-	if !next {
-		t.Fatal("canWrite did return false")
-	}
 }
 
 // Missing tests:
 // Long UDPWriteReliable with split message (needs message at least 32001 long)
 // Resend case if no ack for UDPWriteReliable (find good way to mock the timer)
+
+func TestLoopbackConcurrentSendReceiveClose(t *testing.T) {
+	clientConn, err := Connect(LocalAddress)
+	if err != nil {
+		t.Fatalf("Connect failed: %v", err)
+	}
+	serverConn := CheckNewConnections()
+	if serverConn == nil {
+		t.Fatalf("CheckNewConnections returned nil")
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+
+	// Client goroutine sending reliable + unreliable messages and closing
+	go func() {
+		defer wg.Done()
+		for i := range 50 {
+			clientConn.SendUnreliableMessage([]byte{byte(i)})
+			if i%5 == 0 {
+				clientConn.SendMessage([]byte{byte(i), 0xaa})
+			}
+			_, _ = clientConn.GetMessage()
+		}
+		clientConn.Close()
+		// Double-close must be safe
+		clientConn.Close()
+	}()
+
+	// Server goroutine reading, replying, and closing concurrently
+	go func() {
+		defer wg.Done()
+		for i := range 50 {
+			_, _ = serverConn.GetMessage()
+			serverConn.SendUnreliableMessage([]byte{byte(i), 0xbb})
+			if i%7 == 0 {
+				serverConn.SendMessage([]byte{byte(i), 0xcc})
+			}
+		}
+		serverConn.Close()
+	}()
+
+	wg.Wait()
+}
+
+func TestLoopbackGetMessageAfterClose(t *testing.T) {
+	t.Run("peer close drains buffered messages", func(t *testing.T) {
+		clientConn, err := Connect(LocalAddress)
+		if err != nil {
+			t.Fatalf("Connect failed: %v", err)
+		}
+		serverConn := CheckNewConnections()
+		if serverConn == nil {
+			t.Fatalf("CheckNewConnections returned nil")
+		}
+		defer serverConn.Close()
+
+		if got := clientConn.SendMessage([]byte{0x42}); got != 1 {
+			t.Fatalf("SendMessage = %d, want 1", got)
+		}
+		clientConn.Close()
+
+		// Send/CanSend after peer close must report closed without dropping buffered incoming messages.
+		if serverConn.CanSendMessage() {
+			t.Fatal("CanSendMessage = true after peer close")
+		}
+		if got := serverConn.SendMessage([]byte{0x01}); got != -1 {
+			t.Fatalf("SendMessage = %d, want -1", got)
+		}
+		if got := serverConn.SendUnreliableMessage([]byte{0x01}); got != -1 {
+			t.Fatalf("SendUnreliableMessage = %d, want -1", got)
+		}
+
+		data, err := serverConn.GetMessage()
+		if err != nil {
+			t.Fatalf("GetMessage returned unexpected error before draining: %v", err)
+		}
+		if !bytes.Equal(data, []byte{1, 0x42}) {
+			t.Fatalf("GetMessage = %x, want 0142", data)
+		}
+
+		data, err = serverConn.GetMessage()
+		if err == nil {
+			t.Fatalf("GetMessage after drain returned nil error, data=%x", data)
+		}
+	})
+
+	t.Run("self close fails immediately", func(t *testing.T) {
+		clientConn, err := Connect(LocalAddress)
+		if err != nil {
+			t.Fatalf("Connect failed: %v", err)
+		}
+		serverConn := CheckNewConnections()
+		if serverConn == nil {
+			t.Fatalf("CheckNewConnections returned nil")
+		}
+		defer clientConn.Close()
+
+		if got := clientConn.SendMessage([]byte{0x42}); got != 1 {
+			t.Fatalf("SendMessage = %d, want 1", got)
+		}
+		serverConn.Close()
+
+		data, err := serverConn.GetMessage()
+		if err == nil {
+			t.Fatalf("GetMessage after self Close returned nil error, data=%x", data)
+		}
+	})
+}
+
+func TestLocalConnectQueueFullAndDrain(t *testing.T) {
+	StopListen()
+	defer StopListen()
+
+	var clients []*Connection
+	for i := range cap(loopAcceptChan) {
+		c, err := Connect(LocalAddress)
+		if err != nil {
+			t.Fatalf("Connect %d failed: %v", i, err)
+		}
+		clients = append(clients, c)
+	}
+
+	// Next connect must return an error instead of blocking forever.
+	if c, err := Connect(LocalAddress); err == nil {
+		c.Close()
+		t.Fatalf("expected error when local connect queue is full, got nil")
+	}
+
+	netMu.RLock()
+	numTracked := len(conuuids)
+	netMu.RUnlock()
+	if numTracked != cap(loopAcceptChan) {
+		t.Fatalf("conuuids len = %d, want %d", numTracked, cap(loopAcceptChan))
+	}
+
+	// StopListen must drain pending loopback connections and clean up conuuids.
+	StopListen()
+
+	if conn := CheckNewConnections(); conn != nil {
+		conn.Close()
+		t.Fatalf("expected nil from CheckNewConnections after StopListen")
+	}
+
+	netMu.RLock()
+	numTracked = len(conuuids)
+	netMu.RUnlock()
+	if numTracked != 0 {
+		t.Fatalf("conuuids len after StopListen = %d, want 0", numTracked)
+	}
+
+	// Unaccepted clients should observe their peer as closed.
+	for i, c := range clients {
+		if _, err := c.GetMessage(); err == nil {
+			t.Fatalf("client %d GetMessage returned nil error after StopListen", i)
+		}
+	}
+}
+
+func TestLoopbackReliableUnreliableIsolationAndNonBlocking(t *testing.T) {
+	clientConn, err := Connect(LocalAddress)
+	if err != nil {
+		t.Fatalf("Connect failed: %v", err)
+	}
+	defer clientConn.Close()
+	serverConn := CheckNewConnections()
+	if serverConn == nil {
+		t.Fatalf("CheckNewConnections returned nil")
+	}
+	defer serverConn.Close()
+
+	// Fill unreliable channel completely; reliable sends must still succeed.
+	for i := range chanBufLength {
+		if got := clientConn.SendUnreliableMessage([]byte{byte(i)}); got != 1 {
+			t.Fatalf("SendUnreliableMessage %d = %d, want 1", i, got)
+		}
+	}
+	if got := clientConn.SendUnreliableMessage([]byte{0xff}); got != 0 {
+		t.Fatalf("SendUnreliableMessage when full = %d, want 0", got)
+	}
+
+	// Fill reliable channel completely; next SendMessage must return 0 (not block).
+	for i := range chanBufLength {
+		if got := clientConn.SendMessage([]byte{byte(i)}); got != 1 {
+			t.Fatalf("SendMessage %d = %d, want 1", i, got)
+		}
+	}
+	if clientConn.CanSendMessage() {
+		t.Fatalf("CanSendMessage = true when reliable buffer is full")
+	}
+	if got := clientConn.SendMessage([]byte{0xee}); got != 0 {
+		t.Fatalf("SendMessage when full = %d, want 0", got)
+	}
+
+	// GetMessage prioritizes reliable messages before unreliable ones.
+	data, err := serverConn.GetMessage()
+	if err != nil {
+		t.Fatalf("GetMessage failed: %v", err)
+	}
+	if !bytes.Equal(data, []byte{1, 0}) {
+		t.Fatalf("first GetMessage = %x, want 0100", data)
+	}
+	if !clientConn.CanSendMessage() {
+		t.Fatalf("CanSendMessage = false after draining one reliable message")
+	}
+}
+
+func TestUDPReadUnblocksOnCloseWhenBufferFull(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+
+	out := make(chan msg, 1)
+	acks := make(chan uint32, 1)
+	closed := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		readUDP(c1, out, acks, closed, nil)
+	}()
+
+	writeUnreliable := func(seq uint32) {
+		var buf bytes.Buffer
+		binary.Write(&buf, binary.BigEndian, uint32(9|NETFLAG_UNRELIABLE))
+		binary.Write(&buf, binary.BigEndian, seq)
+		buf.WriteByte(byte(seq))
+		if _, err := c2.Write(buf.Bytes()); err != nil {
+			t.Fatalf("c2.Write(%d) failed: %v", seq, err)
+		}
+	}
+
+	// First packet fills out; second packet blocks readUDP on out <- m.
+	writeUnreliable(0)
+	writeUnreliable(1)
+
+	close(closed)
+	c1.Close()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("readUDP did not exit after closed channel was closed")
+	}
+}
+
+func TestUDPConnectionTransportErrorMarksSendClosed(t *testing.T) {
+	c1, c2 := net.Pipe()
+	conn := newUDPConnection(c1)
+	defer conn.Close()
+
+	// Send one unreliable packet from peer so it is buffered in conn.reliableIn,
+	// then close the peer side of the pipe.
+	var buf bytes.Buffer
+	binary.Write(&buf, binary.BigEndian, uint32(9|NETFLAG_UNRELIABLE))
+	binary.Write(&buf, binary.BigEndian, uint32(0))
+	buf.WriteByte(0x55)
+	if _, err := c2.Write(buf.Bytes()); err != nil {
+		t.Fatalf("c2.Write failed: %v", err)
+	}
+	c2.Close()
+
+	select {
+	case <-conn.peerClosed:
+	case <-time.After(time.Second):
+		t.Fatal("peerClosed was not closed after transport error")
+	}
+
+	// Send/CanSend must immediately observe the dead transport without waiting for GetMessage
+	// and without dropping buffered incoming messages.
+	if conn.CanSendMessage() {
+		t.Fatal("CanSendMessage = true after transport closed")
+	}
+	if got := conn.SendMessage([]byte{0x01}); got != -1 {
+		t.Fatalf("SendMessage = %d, want -1", got)
+	}
+	if got := conn.SendUnreliableMessage([]byte{0x01}); got != -1 {
+		t.Fatalf("SendUnreliableMessage = %d, want -1", got)
+	}
+
+	// Buffered message should still be drained before GetMessage reports closure.
+	data, err := conn.GetMessage()
+	if err != nil {
+		t.Fatalf("GetMessage returned unexpected error before draining: %v", err)
+	}
+	if !bytes.Equal(data, []byte{2, 0x55}) {
+		t.Fatalf("GetMessage = %x, want 0255", data)
+	}
+	if _, err := conn.GetMessage(); err == nil {
+		t.Fatal("GetMessage after drain returned nil error")
+	}
+}
+
+func TestUDPConnectionReliableWaitsForAck(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+	conn := newUDPConnection(c1)
+	defer conn.Close()
+
+	if !conn.CanSendMessage() {
+		t.Fatal("CanSendMessage = false initially, want true")
+	}
+	if got := conn.SendMessage([]byte{1, 2, 3}); got != 1 {
+		t.Fatalf("first SendMessage = %d, want 1", got)
+	}
+
+	// Read the first reliable packet so we know writeUDP has drained reliableOut.
+	got := make([]byte, 64)
+	n, err := c2.Read(got)
+	if err != nil {
+		t.Fatalf("c2.Read(1) failed: %v", err)
+	}
+	want1 := []byte{0, 0x09, 0, 11, 0, 0, 0, 0, 1, 2, 3}
+	if !bytes.Equal(got[:n], want1) {
+		t.Fatalf("first packet = %x, want %x", got[:n], want1)
+	}
+
+	// While unacked, CanSendMessage must be false and a second SendMessage must return 0.
+	if conn.CanSendMessage() {
+		t.Fatal("CanSendMessage = true while first reliable message is unacked")
+	}
+	if got := conn.SendMessage([]byte{4, 5}); got != 0 {
+		t.Fatalf("second SendMessage while unacked = %d, want 0", got)
+	}
+
+	// Send ACK for sequence 0.
+	var ack bytes.Buffer
+	binary.Write(&ack, binary.BigEndian, uint32(8|NETFLAG_ACK))
+	binary.Write(&ack, binary.BigEndian, uint32(0))
+	if _, err := c2.Write(ack.Bytes()); err != nil {
+		t.Fatalf("c2.Write(ack) failed: %v", err)
+	}
+
+	// Wait until ACK is processed and reliableReady becomes available.
+	deadline := time.Now().Add(time.Second)
+	for !conn.CanSendMessage() {
+		if time.Now().After(deadline) {
+			t.Fatal("CanSendMessage stayed false after ACK")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	if got := conn.SendMessage([]byte{4, 5}); got != 1 {
+		t.Fatalf("SendMessage after ACK = %d, want 1", got)
+	}
+	n, err = c2.Read(got)
+	if err != nil {
+		t.Fatalf("c2.Read(2) failed: %v", err)
+	}
+	want2 := []byte{0, 0x09, 0, 10, 0, 0, 0, 1, 4, 5}
+	if !bytes.Equal(got[:n], want2) {
+		t.Fatalf("second packet = %x, want %x", got[:n], want2)
+	}
+}
+
+func TestStopListenUnblocksFullListenChan(t *testing.T) {
+	StopListen()
+	defer StopListen()
+
+	con, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("ListenUDP failed: %v", err)
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+
+	netMu.Lock()
+	listenConn = con
+	listenStop = stop
+	listenDone = done
+	netMu.Unlock()
+
+	go func() {
+		defer close(done)
+		listenToNewClients(con, listenChan, stop)
+	}()
+
+	sender, err := net.DialUDP("udp", nil, con.LocalAddr().(*net.UDPAddr))
+	if err != nil {
+		t.Fatalf("DialUDP failed: %v", err)
+	}
+	defer sender.Close()
+
+	// Fill listenChan and send an extra request so listenToNewClients blocks on listenChan <- ...
+	for range cap(listenChan) + 2 {
+		if _, err := sender.Write([]byte(connectRequest)); err != nil {
+			t.Fatalf("sender.Write failed: %v", err)
+		}
+	}
+
+	deadline := time.Now().Add(time.Second)
+	for len(listenChan) < cap(listenChan) {
+		if time.Now().After(deadline) {
+			t.Fatalf("listenChan len = %d, want %d", len(listenChan), cap(listenChan))
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	stopped := make(chan struct{})
+	go func() {
+		StopListen()
+		close(stopped)
+	}()
+
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("StopListen did not return while listenChan was full")
+	}
+
+	select {
+	case <-done:
+	default:
+		t.Fatal("listenToNewClients goroutine did not exit before StopListen returned")
+	}
+
+	if got := len(listenChan); got != 0 {
+		t.Fatalf("listenChan len after StopListen = %d, want 0", got)
+	}
+}
+
+func TestCheckNewConnectionsDuplicateUDPAddr(t *testing.T) {
+	StopListen()
+	defer StopListen()
+
+	listener, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("ListenUDP failed: %v", err)
+	}
+	defer listener.Close()
+
+	clientSock, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("client ListenUDP failed: %v", err)
+	}
+	defer clientSock.Close()
+
+	clientAddr := clientSock.LocalAddr().(*net.UDPAddr)
+
+	// First request creates a new connection.
+	listenChan <- listenRequest{
+		addr: &net.UDPAddr{IP: append(net.IP(nil), clientAddr.IP...), Port: clientAddr.Port, Zone: clientAddr.Zone},
+		conn: listener,
+	}
+	conn := CheckNewConnections()
+	if conn == nil {
+		t.Fatal("first CheckNewConnections returned nil, want connection")
+	}
+	defer conn.Close()
+
+	// Second request with a distinct *net.UDPAddr having the same IP/port must be detected as existing.
+	listenChan <- listenRequest{
+		addr: &net.UDPAddr{IP: append(net.IP(nil), clientAddr.IP...), Port: clientAddr.Port, Zone: clientAddr.Zone},
+		conn: listener,
+	}
+	if dup := CheckNewConnections(); dup != nil {
+		dup.Close()
+		t.Fatal("duplicate CheckNewConnections returned a new connection, want nil")
+	}
+}
+
+func TestConcurrentListenAndStopListen(t *testing.T) {
+	StopListen()
+	defer StopListen()
+
+	oldPort := Port()
+	SetPort(0)
+	defer SetPort(oldPort)
+
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 20 {
+				Listen(4)
+				_ = Listening()
+				StopListen()
+			}
+		}()
+	}
+	wg.Wait()
+
+	StopListen()
+	if Listening() {
+		t.Fatal("Listening() = true after final StopListen()")
+	}
+}

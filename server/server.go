@@ -663,11 +663,11 @@ func (s *Server) SendClientMessages() error {
 		}
 
 		if c.msg.HasMessage() {
-			if !c.CanSendMessage() {
+			res := c.SendMessage()
+			if res == 0 {
 				continue
 			}
-
-			if c.SendMessage() == -1 {
+			if res == -1 {
 				// if the message couldn't send, kick off
 				if err := s.Drop(c, true); err != nil {
 					return err
@@ -1181,8 +1181,7 @@ func (s *Server) Shutdown() error {
 		count = 0
 		for _, c := range sv_clients {
 			if c.active && c.msg.HasMessage() {
-				if c.CanSendMessage() {
-					c.SendMessage()
+				if c.SendMessage() != 0 {
 					c.msg.ClearMessage()
 				} else {
 					if err := c.GetMessage(); err != nil {
