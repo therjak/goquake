@@ -117,7 +117,6 @@ func CallCMain() error {
 		net.Listen(clients)
 		defer net.StopListen()
 	}
-	net.SetTime()
 
 	if err := serverInit(); err != nil {
 		return err
@@ -293,8 +292,6 @@ func executeFrame() {
 
 	// process console commands
 	cbuf.Execute()
-
-	net.SetTime()
 
 	// if running the server locally, make intentions now
 	if svTODO.Active() {

@@ -642,20 +642,19 @@ func CL_SendCmd() error {
 		return nil // no message at all
 	}
 
-	if !cls.connection.CanSendMessage() {
-		slog.Debug("CL_SendCmd: can't send")
-		return nil
-	}
-
 	b, err := clc.ToBytes(cls.outProto, cl.protocol, cl.protocolFlags)
 	if err != nil {
 		return err
 	}
-	i := cls.connection.SendMessage(b)
-	if i == -1 {
+	switch cls.connection.SendMessage(b) {
+	case -1:
 		return fmt.Errorf("CL_SendCmd: lost server connection")
+	case 0:
+		slog.Debug("CL_SendCmd: can't send")
+		return nil
+	case 1:
+		cls.outProto.Reset()
 	}
-	cls.outProto.Reset()
 	return nil
 }
 
@@ -721,21 +720,26 @@ Outer:
 	if curTime.Sub(clientKeepAliveTime) < time.Second*5 {
 		return nil
 	}
-	if !cls.connection.CanSendMessage() {
-		return nil
-	}
-	clientKeepAliveTime = curTime
-
 	// write out a nop
-	conlog.Printf("--> client to server keepalive\n")
-
-	cls.outProto.SetCmds(append(cls.outProto.GetCmds(), &protos.Cmd{}))
+	prevCmds := cls.outProto.GetCmds()
+	cls.outProto.SetCmds(append(prevCmds, &protos.Cmd{}))
 	b, err := clc.ToBytes(cls.outProto, cl.protocol, cl.protocolFlags)
 	if err != nil {
+		cls.outProto.SetCmds(prevCmds)
 		return err
 	}
-	cls.connection.SendMessage(b)
-	cls.outProto.Reset()
+	switch cls.connection.SendMessage(b) {
+	case -1:
+		cls.outProto.SetCmds(prevCmds)
+		return fmt.Errorf("CL_KeepaliveMessage: lost server connection")
+	case 0:
+		cls.outProto.SetCmds(prevCmds)
+		return nil
+	case 1:
+		clientKeepAliveTime = curTime
+		conlog.Printf("--> client to server keepalive\n")
+		cls.outProto.Reset()
+	}
 	return nil
 }
 

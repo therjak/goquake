@@ -253,8 +253,7 @@ TimeoutLoop:
 				s[i] = true
 				continue
 			}
-			if c.CanSendMessage() {
-				c.netConnection.SendMessage(data)
+			if c.netConnection.SendMessage(data) != 0 {
 				s[i] = true
 			}
 		}
@@ -1115,7 +1114,7 @@ func (s *Server) statusCmd(sc *SVClient, mapname string) {
 		}
 	}
 	sc.Printf("players: %d active (%d max)\n\n", active, svs.maxClients)
-	ntime := net.Time()
+	ntime := time.Now()
 	for i, ac := range sv_clients {
 		if !ac.active {
 			continue
