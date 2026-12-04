@@ -87,7 +87,10 @@ func ServerActive() bool {
 
 func CallCMain() error {
 	stop := make(chan struct{})
-	defer close(stop)
+	defer func() {
+		close(stop)
+		svTODO.Wait()
+	}()
 
 	h := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: programLevel})
 	slog.SetDefault(slog.New(h))
@@ -96,7 +99,8 @@ func CallCMain() error {
 	// TODO(therjak): this should get the cmdl passed in
 	//  this is probably also the correct place to create the svTODO instead of
 	//  above and call HostInit within NewServer
-	server.HostInit()
+	svTODO.HostInit()
+	svTODO.Start(stop)
 	if err := wad.Load(); err != nil {
 		return err
 	}
@@ -264,10 +268,13 @@ var (
 	executeFrameTime time.Time
 )
 
-// Runs all active servers
+// Runs a single client/host frame; the server ticks independently in its own goroutine.
 func executeFrame() {
-	// keep the random time dependent
-	svTODO.NewSeed(uint32(time.Now().UnixNano()))
+	select {
+	case err := <-svTODO.Errors():
+		HostError(err)
+	default:
+	}
 
 	timeUp := gametime.Update{
 		TimeDemo:  cls.timeDemo,
@@ -279,10 +286,6 @@ func executeFrame() {
 	if !host.UpdateTime(timeUp) {
 		return // don't run too fast, or packets will flood out
 	}
-	if !svTODO.UpdateTime(timeUp) {
-		// keep the server time in sync
-		return
-	}
 
 	// get new key events
 	if !cmdl.Dedicated() {
@@ -291,39 +294,19 @@ func executeFrame() {
 	updateInputMode()
 	sendKeyEvents()
 
-	// process console commands
-	cbuf.Execute()
-
-	net.SetTime()
-
-	// if running the server locally, make intentions now
-	if svTODO.Active() {
-		if err := CL_SendCmd(); err != nil {
-			HostError(err)
-		}
-	}
-
-	// server operations
-
 	// check for commands typed to the host
 	if cmdl.Dedicated() {
 		hostGetConsoleCommands()
 	}
 
-	if svTODO.Active() {
-		if err := svTODO.ServerFrame(); err != nil {
-			HostError(err)
-		}
-	}
+	// process console commands
+	cbuf.Execute()
+
+	net.SetTime()
 
 	// client operations
-
-	// if running the server remotely, send intentions now after
-	// the incoming messages have been read
-	if !svTODO.Active() {
-		if err := CL_SendCmd(); err != nil {
-			HostError(err)
-		}
+	if err := CL_SendCmd(); err != nil {
+		HostError(err)
 	}
 
 	// fetch results from server
@@ -460,6 +443,7 @@ func shutdown() {
 			log.Print(err.Error())
 		}
 	}
+	_ = svTODO.Shutdown()
 	net.Shutdown()
 	if !cmdl.Dedicated() {
 		if console.initialized {

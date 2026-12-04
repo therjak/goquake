@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"goquake/cbuf"
@@ -28,6 +29,7 @@ const (
 )
 
 type qconsole struct {
+	mu               sync.Mutex
 	times            [4]time.Time
 	lastCenter       string // just a temporary to prevent double print
 	text             []byte
@@ -94,10 +96,11 @@ func (c *qconsole) CheckResize() {
 }
 
 func consoleInit() {
+	console.mu.Lock()
 	console.lineWidth = 38
-	slog.Info("Console initialized")
-
 	console.initialized = true
+	console.mu.Unlock()
+	slog.Info("Console initialized")
 }
 
 func (c *qconsole) Toggle() {
@@ -200,7 +203,9 @@ func (c *qconsole) dump() {
 		conlog.Printf("Could not create directory")
 		return
 	}
+	c.mu.Lock()
 	s := strings.Join(c.origText, "")
+	c.mu.Unlock()
 	b := []byte(s)
 	for i := range b {
 		b[i] &= 0x7f
@@ -214,12 +219,16 @@ func (c *qconsole) dump() {
 }
 
 func (c *qconsole) Clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.text = []byte{}
 	c.origText = []string{}
 	c.backScroll = 0
 }
 
 func (q *qconsole) ClearNotify() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
 	q.times = [4]time.Time{}
 }
 
@@ -284,15 +293,21 @@ func (c *qconsole) centerPrint(txt string) {
 }
 
 func (c *qconsole) Print(txt string) {
-	if !c.initialized {
-		return
-	}
 	if cmdl.Dedicated() {
 		// no graphics mode
 		return
 	}
-
-	c.print(txt)
+	c.mu.Lock()
+	if !c.initialized {
+		c.mu.Unlock()
+		return
+	}
+	talkSound := len(txt) > 0 && txt[0] == 1
+	c.printLocked(txt)
+	c.mu.Unlock()
+	if talkSound {
+		localSound(lsTalk)
+	}
 }
 
 func (c *qconsole) DrawNotify() {
@@ -300,6 +315,7 @@ func (c *qconsole) DrawNotify() {
 	y := c.height
 	lines := 0
 	delta := float64(cvars.ConsoleNotifyTime.Value()) // #sec to display
+	c.mu.Lock()
 	for _, t := range c.times {
 		diff := time.Since(t).Seconds()
 		if diff < delta {
@@ -308,10 +324,16 @@ func (c *qconsole) DrawNotify() {
 	}
 
 	l := len(c.origText)
-	for lines > 0 {
-		DrawStringWhite(8, y, c.origText[l-lines])
+	var toDraw []string
+	if lines > 0 && lines <= l {
+		toDraw = make([]string, lines)
+		copy(toDraw, c.origText[l-lines:l])
+	}
+	c.mu.Unlock()
+
+	for _, line := range toDraw {
+		DrawStringWhite(8, y, line)
 		y += 8
-		lines--
 		screen.tileClearUpdates = 0
 	}
 
@@ -332,23 +354,36 @@ func (c *qconsole) Draw(lines int) {
 	rows := (c.visibleLines + 7) / 8
 	y := c.height - rows*8
 	rows -= 2 // for input and version line
+	c.mu.Lock()
+	backScroll := c.backScroll
 	sb := 0
-	if c.backScroll != 0 {
+	if backScroll != 0 {
 		sb = 2
 	}
-	//for i := c.current - rows + 1; i <= c.current-sb; i++ {
-	for i := len(c.origText) - rows; i < len(c.origText)-sb; i++ {
-		j := i - c.backScroll
+	total := len(c.origText)
+	start := total - rows
+	end := total - sb
+	drawLines := make([]string, 0, max(0, end-start))
+	emptyPrefix := 0
+	for i := start; i < end; i++ {
+		j := i - backScroll
 		if j < 0 {
-			y += 8
+			emptyPrefix++
 			continue
-			//j = 0
 		}
+		if j < total {
+			drawLines = append(drawLines, c.origText[j])
+		}
+	}
+	c.mu.Unlock()
+
+	y += emptyPrefix * 8
+	for _, line := range drawLines {
 		// draw the actual text
-		DrawStringWhite(8, y, c.origText[j])
+		DrawStringWhite(8, y, line)
 		y += 8
 	}
-	if c.backScroll != 0 {
+	if backScroll != 0 {
 		y += 8 // blank line
 		nx := 8
 		for i := 0; i < c.lineWidth; i++ {
@@ -381,11 +416,22 @@ func (q *qconsole) print(txt string) {
 	if len(txt) < 1 {
 		return
 	}
-	switch txt[0] {
-	case 1:
+	talkSound := txt[0] == 1
+	q.mu.Lock()
+	q.printLocked(txt)
+	q.mu.Unlock()
+	if talkSound {
 		localSound(lsTalk)
-		fallthrough
-	case 2:
+	}
+}
+
+// Con_Print (caller must hold q.mu)
+func (q *qconsole) printLocked(txt string) {
+	if len(txt) < 1 {
+		return
+	}
+	switch txt[0] {
+	case 1, 2:
 		// make the string copper color
 		b := []byte(txt[1:])
 		for i := range b {
