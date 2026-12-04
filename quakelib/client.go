@@ -655,7 +655,9 @@ func CL_SendCmd() error {
 	if i == -1 {
 		return fmt.Errorf("CL_SendCmd: lost server connection")
 	}
-	cls.outProto.Reset()
+	if i == 1 {
+		cls.outProto.Reset()
+	}
 	return nil
 }
 
@@ -734,8 +736,9 @@ Outer:
 	if err != nil {
 		return err
 	}
-	cls.connection.SendMessage(b)
-	cls.outProto.Reset()
+	if cls.connection.SendMessage(b) == 1 {
+		cls.outProto.Reset()
+	}
 	return nil
 }
 

@@ -12,6 +12,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"goquake/protocol"
@@ -30,14 +32,17 @@ const (
 )
 
 type Connection struct {
-	connectTime  time.Time
-	con          net.Conn
-	in           <-chan msg
-	out          chan<- msg
-	canWriteChan <-chan bool
-	addr         string
-	uuid         uuid.UUID
-	canWrite     bool
+	connectTime   time.Time
+	con           net.Conn
+	reliableIn    <-chan msg
+	unreliableIn  <-chan msg
+	reliableOut   chan<- msg
+	unreliableOut chan<- msg
+	closed        chan struct{}
+	peerClosed    <-chan struct{}
+	addr          string
+	uuid          uuid.UUID
+	closeOnce     sync.Once
 }
 
 type msg struct {
@@ -45,19 +50,22 @@ type msg struct {
 }
 
 var (
-	netTime            time.Time
-	loopClient         *Connection
-	loopServer         *Connection
-	loopConnectPending = false
-	port               = 26000
-	address            string
+	netTime        atomic.Int64
+	netMu          sync.RWMutex
+	loopAcceptChan = make(chan *Connection, 4)
+	port           = 26000
+	address        string
 )
 
 func Port() int {
+	netMu.RLock()
+	defer netMu.RUnlock()
 	return port
 }
 
 func SetPort(p int) {
+	netMu.Lock()
+	defer netMu.Unlock()
 	port = p
 }
 
@@ -74,14 +82,19 @@ func localIP() string {
 }
 
 func Address() string {
-	if len(address) > 0 {
-		return address
+	netMu.RLock()
+	addr := address
+	netMu.RUnlock()
+	if len(addr) > 0 {
+		return addr
 	}
-	addr := localIP()
+	addr = localIP()
 	if len(addr) == 0 {
 		return ""
 	}
+	netMu.Lock()
 	address = addr
+	netMu.Unlock()
 	return addr
 }
 
@@ -107,18 +120,22 @@ func (c *Connection) Address() string {
 }
 
 func SetTime() {
-	netTime = time.Now()
+	netTime.Store(time.Now().UnixNano())
 }
 
 func Time() time.Time {
-	return netTime
+	ns := netTime.Load()
+	if ns == 0 {
+		return time.Now()
+	}
+	return time.Unix(0, ns)
 }
 
 func Connect(host string) (*Connection, error) {
 	SetTime()
 	// loopback only
 	if strings.ToUpper(host) != LocalAddress {
-		return udpConnect(host, port)
+		return udpConnect(host, Port())
 	}
 	return localConnect()
 }
@@ -134,25 +151,38 @@ func udpConnect(host string, port int) (*Connection, error) {
 		return nil, fmt.Errorf("Could not connect to host %v: %v", host, err)
 	}
 
-	c2s := make(chan msg, chanBufLength)
-	s2c := make(chan msg, chanBufLength)
-	// canWrite needs to be buffered as the chan is only read from
-	// if a new reliable message should be send. And we do not want
-	// to block the receiving chan.
-	canWrite := make(chan bool, 1)
-	client := &Connection{
-		connectTime:  netTime,
-		con:          c,
-		in:           s2c,
-		out:          c2s,
-		canWriteChan: canWrite,
-		canWrite:     true,
-		uuid:         uuid.New(),
+	return newUDPConnection(c), nil
+}
+
+func newUDPConnection(c net.Conn) *Connection {
+	outReliable := make(chan msg, 1)
+	outUnreliable := make(chan msg, chanBufLength)
+	in := make(chan msg, chanBufLength)
+	closed := make(chan struct{})
+	transportClosed := make(chan struct{})
+	closeTransport := sync.OnceFunc(func() {
+		close(transportClosed)
+	})
+	conn := &Connection{
+		connectTime:   Time(),
+		con:           c,
+		reliableIn:    in,
+		reliableOut:   outReliable,
+		unreliableOut: outUnreliable,
+		closed:        closed,
+		peerClosed:    transportClosed,
+		uuid:          uuid.New(),
 	}
 	acks := make(chan uint32, 1)
-	go readUDP(c, s2c, acks)
-	go writeUDP(c, c2s, acks, canWrite)
-	return client, nil
+	go func() {
+		defer closeTransport()
+		readUDP(c, in, acks, closed, transportClosed)
+	}()
+	go func() {
+		defer closeTransport()
+		writeUDP(c, outReliable, outUnreliable, acks, closed, transportClosed)
+	}()
+	return conn
 }
 
 const (
@@ -264,7 +294,7 @@ func handShake(host string) (*net.UDPAddr, *net.UDPAddr, error) {
 	return laddr, raddr, nil
 }
 
-func readUDP(c net.Conn, out chan<- msg, acks chan<- uint32) {
+func readUDP(c net.Conn, out chan<- msg, acks chan<- uint32, closed <-chan struct{}, peerClosed <-chan struct{}) {
 	// Read
 	defer c.Close()
 
@@ -319,10 +349,22 @@ func readUDP(c net.Conn, out chan<- msg, acks chan<- uint32) {
 			o := make([]byte, unreliableBuf.Len())
 			copy(o, unreliableBuf.Bytes())
 			m := msg{data: o}
-			out <- m
+			select {
+			case out <- m:
+			case <-closed:
+				return
+			case <-peerClosed:
+				return
+			}
 			continue
 		} else if flags&NETFLAG_ACK != 0 {
-			acks <- sequence
+			select {
+			case acks <- sequence:
+			case <-closed:
+				return
+			case <-peerClosed:
+				return
+			}
 			continue
 		} else if flags&NETFLAG_DATA != 0 {
 			// We may have received this packet already but the ack was not received.
@@ -342,7 +384,13 @@ func readUDP(c net.Conn, out chan<- msg, acks chan<- uint32) {
 				// make sure the data moved out is a different slice
 				o := make([]byte, reliableBuf.Len())
 				copy(o, reliableBuf.Bytes())
-				out <- msg{data: o}
+				select {
+				case out <- msg{data: o}:
+				case <-closed:
+					return
+				case <-peerClosed:
+					return
+				}
 				reliableBuf.Reset()
 				reliableBuf.WriteByte(1)
 			}
@@ -351,21 +399,30 @@ func readUDP(c net.Conn, out chan<- msg, acks chan<- uint32) {
 	}
 }
 
-func writeUDP(c net.Conn, in <-chan msg, acks <-chan uint32, canWrite chan<- bool) {
+func writeUDP(c net.Conn, reliableIn <-chan msg, unreliableIn <-chan msg, acks <-chan uint32, closed <-chan struct{}, peerClosed <-chan struct{}) {
 	unreliableSequence := uint32(0)
 	sendSequence := uint32(0)
 	ackSequence := uint32(0)
 	var reliableMsg []byte
+	reliableInFlight := false
 	var sendBuf bytes.Buffer
 	defer c.Close()
-	defer close(canWrite)
 	resendTimer := time.NewTimer(time.Second)
+	defer resendTimer.Stop()
 	if !resendTimer.Stop() {
 		<-resendTimer.C
 	}
 	for {
+		var relIn <-chan msg
+		if !reliableInFlight {
+			relIn = reliableIn
+		}
 		// handle ack
 		select {
+		case <-closed:
+			return
+		case <-peerClosed:
+			return
 		case sequence, ok := <-acks:
 			if !ok {
 				return
@@ -414,19 +471,13 @@ func writeUDP(c net.Conn, in <-chan msg, acks <-chan uint32, canWrite chan<- boo
 				}
 				resendTimer.Reset(time.Second)
 				continue
-			} else {
-				if len(canWrite) == 0 {
-					// We only need to ensure the next one who asks gets
-					// the right answer. It does not matter how many we
-					// send. And as the channel would never be drained
-					// we better not try to write more than 1 message.
-					// As this is udp we have no guarantee of how many
-					// ACKS we receive for the last reliable msg.
-					canWrite <- true
-				}
 			}
+			reliableInFlight = false
 
 		case <-resendTimer.C:
+			if !reliableInFlight {
+				continue
+			}
 			length := protocol.MaxDatagram + 8
 			eom := 0
 			if len(reliableMsg) <= protocol.MaxDatagram {
@@ -444,51 +495,49 @@ func writeUDP(c net.Conn, in <-chan msg, acks <-chan uint32, canWrite chan<- boo
 			}
 			resendTimer.Reset(time.Second)
 
-		case msg, isOpen := <-in:
-			// first byte of msg indicates reliable/unreliable
-			// 1 is reliable, 2 unreliable
-			// do not send this byte out
+		case m, isOpen := <-relIn:
 			if !isOpen {
-				log.Printf("c2s is closed")
 				return
 			}
-			switch msg.data[0] {
-			case 1:
-				reliableMsg = msg.data[1:]
+			// first byte of msg indicates reliable (1); do not send this byte out
+			reliableMsg = m.data[1:]
+			reliableInFlight = true
 
-				length := protocol.MaxDatagram + 8
-				eom := 0
-				if len(reliableMsg) <= protocol.MaxDatagram {
-					length = len(reliableMsg) + 8
-					eom = NETFLAG_EOM
-				}
-				sendBuf.Reset()
-				binary.Write(&sendBuf, binary.BigEndian, uint32(length|NETFLAG_DATA|eom))
-				binary.Write(&sendBuf, binary.BigEndian, uint32(sendSequence))
-				sendSequence++
-				sendBuf.Write(reliableMsg[:length-8])
-				_, err := c.Write(sendBuf.Bytes())
-				if err != nil {
-					log.Printf("Write failed: %v", err)
-					return
-				}
-				resendTimer.Reset(time.Second)
-			case 2:
-				// 8 byte 'header' + data
-				length := len(msg.data) - 1 /*reliable bit*/ + 8 /*net header*/
-				sendBuf.Reset()
-				binary.Write(&sendBuf, binary.BigEndian, uint32(length|NETFLAG_UNRELIABLE))
-				binary.Write(&sendBuf, binary.BigEndian, uint32(unreliableSequence))
-				unreliableSequence++
-				sendBuf.Write(msg.data[1:])
-				// keep all in one write operation
-				_, err := c.Write(sendBuf.Bytes())
-				if err != nil {
-					log.Printf("Write failed: %v", err)
-					return
-				}
-			default:
-				log.Printf("WTF %d", msg.data[0])
+			length := protocol.MaxDatagram + 8
+			eom := 0
+			if len(reliableMsg) <= protocol.MaxDatagram {
+				length = len(reliableMsg) + 8
+				eom = NETFLAG_EOM
+			}
+			sendBuf.Reset()
+			binary.Write(&sendBuf, binary.BigEndian, uint32(length|NETFLAG_DATA|eom))
+			binary.Write(&sendBuf, binary.BigEndian, uint32(sendSequence))
+			sendSequence++
+			sendBuf.Write(reliableMsg[:length-8])
+			_, err := c.Write(sendBuf.Bytes())
+			if err != nil {
+				log.Printf("Write failed: %v", err)
+				return
+			}
+			resendTimer.Reset(time.Second)
+
+		case m, isOpen := <-unreliableIn:
+			if !isOpen {
+				return
+			}
+			// first byte of msg indicates unreliable (2); do not send this byte out
+			// 8 byte 'header' + data
+			length := len(m.data) - 1 /*reliable bit*/ + 8 /*net header*/
+			sendBuf.Reset()
+			binary.Write(&sendBuf, binary.BigEndian, uint32(length|NETFLAG_UNRELIABLE))
+			binary.Write(&sendBuf, binary.BigEndian, uint32(unreliableSequence))
+			unreliableSequence++
+			sendBuf.Write(m.data[1:])
+			// keep all in one write operation
+			_, err := c.Write(sendBuf.Bytes())
+			if err != nil {
+				log.Printf("Write failed: %v", err)
+				return
 			}
 		}
 	}
@@ -505,28 +554,47 @@ const (
 )
 
 func localConnect() (*Connection, error) {
-	loopConnectPending = true
-	c2s := make(chan msg, chanBufLength)
-	s2c := make(chan msg, chanBufLength)
-	loopClient = &Connection{
-		connectTime: netTime,
-		addr:        "localhost",
-		in:          s2c,
-		out:         c2s,
-		canWrite:    true,
-		uuid:        uuid.New(),
+	now := Time()
+	c2sReliable := make(chan msg, chanBufLength)
+	c2sUnreliable := make(chan msg, chanBufLength)
+	s2cReliable := make(chan msg, chanBufLength)
+	s2cUnreliable := make(chan msg, chanBufLength)
+	clientClosed := make(chan struct{})
+	serverClosed := make(chan struct{})
+	loopClient := &Connection{
+		connectTime:   now,
+		addr:          "localhost",
+		reliableIn:    s2cReliable,
+		unreliableIn:  s2cUnreliable,
+		reliableOut:   c2sReliable,
+		unreliableOut: c2sUnreliable,
+		closed:        clientClosed,
+		peerClosed:    serverClosed,
+		uuid:          uuid.New(),
 	}
 	// this 'server' is the connection from the server to the client
-	loopServer = &Connection{
-		connectTime: netTime,
-		addr:        LocalAddress,
-		in:          c2s,
-		out:         s2c,
-		canWrite:    true,
-		uuid:        uuid.New(),
+	loopServer := &Connection{
+		connectTime:   now,
+		addr:          LocalAddress,
+		reliableIn:    c2sReliable,
+		unreliableIn:  c2sUnreliable,
+		reliableOut:   s2cReliable,
+		unreliableOut: s2cUnreliable,
+		closed:        serverClosed,
+		peerClosed:    clientClosed,
+		uuid:          uuid.New(),
 	}
+	netMu.Lock()
 	conuuids[loopServer.uuid] = loopServer
-	return loopClient, nil
+	netMu.Unlock()
+	select {
+	case loopAcceptChan <- loopServer:
+		return loopClient, nil
+	default:
+		loopServer.Close()
+		loopClient.Close()
+		return nil, fmt.Errorf("local connect queue full")
+	}
 }
 
 func CheckNewConnections() *Connection {
@@ -536,21 +604,32 @@ func CheckNewConnections() *Connection {
 	select {
 	case req := <-listenChan:
 		log.Printf("ListenRequest from %v", req.addr.IP)
+		var existing *Connection
+		var tooMany bool
+		netMu.RLock()
 		for _, c := range conuuids {
 			if c.con != nil && c.con.RemoteAddr() == req.addr {
-				log.Printf("ListenRequest from %v already known", req.addr.IP)
-				if c.connectTime.Add(2 * time.Second).After(time.Now()) {
-					log.Printf("Should resend CCREP_ACCEPT")
-					// TODO: resend CCREP_ACCEPT
-				} else {
-					log.Printf("Let them retry")
-					// let them retry
-					c.Close()
-				}
-				return nil
+				existing = c
+				break
 			}
 		}
-		if len(conuuids) >= maxClients {
+		if existing == nil && len(conuuids) >= maxClients {
+			tooMany = true
+		}
+		netMu.RUnlock()
+		if existing != nil {
+			log.Printf("ListenRequest from %v already known", req.addr.IP)
+			if existing.connectTime.Add(2 * time.Second).After(time.Now()) {
+				log.Printf("Should resend CCREP_ACCEPT")
+				// TODO: resend CCREP_ACCEPT
+			} else {
+				log.Printf("Let them retry")
+				// let them retry
+				existing.Close()
+			}
+			return nil
+		}
+		if tooMany {
 			go req.conn.WriteToUDP([]byte(serverFullError), req.addr)
 			return nil
 		}
@@ -560,13 +639,13 @@ func CheckNewConnections() *Connection {
 			log.Printf("Error creating connection to client: %v", err)
 			return nil
 		}
-		_, port, err := net.SplitHostPort(newConn.LocalAddr().String())
+		_, portStr, err := net.SplitHostPort(newConn.LocalAddr().String())
 		if err != nil {
 			log.Printf("Error splitting host/port: %v", err)
 			newConn.Close()
 			return nil
 		}
-		i, err := strconv.Atoi(port)
+		i, err := strconv.Atoi(portStr)
 		if err != nil {
 			log.Printf("WTF, can not convert port to number: %v", err)
 			newConn.Close()
@@ -577,23 +656,11 @@ func CheckNewConnections() *Connection {
 		binary.Write(out, binary.LittleEndian, uint32(i))
 		go req.conn.WriteToUDP(out.Bytes(), req.addr)
 
-		s2c := make(chan msg, chanBufLength)
-		c2s := make(chan msg, chanBufLength)
-		canWrite := make(chan bool, 1)
-		client := &Connection{
-			connectTime:  netTime,
-			con:          newConn,
-			in:           c2s,
-			out:          s2c,
-			canWriteChan: canWrite,
-			canWrite:     true,
-			uuid:         uuid.New(),
-		}
-		acks := make(chan uint32, 1)
-		go readUDP(newConn, c2s, acks)
-		go writeUDP(newConn, s2c, acks, canWrite)
+		client := newUDPConnection(newConn)
 
+		netMu.Lock()
 		conuuids[client.uuid] = client
+		netMu.Unlock()
 		return client
 
 	default:
@@ -601,116 +668,163 @@ func CheckNewConnections() *Connection {
 	}
 
 	// loopback only
-	if !loopConnectPending {
+	select {
+	case conn := <-loopAcceptChan:
+		return conn
+	default:
 		return nil
 	}
-	loopConnectPending = false
-	//Dangerous chan clear
-	for len(loopServer.in) > 0 {
-		<-loopServer.in
-	}
-	for len(loopClient.in) > 0 {
-		<-loopClient.in
-	}
-	return loopServer
 }
 
 func (c *Connection) Close() {
 	SetTime()
-	c.canWriteChan = nil
-	c.canWrite = false
-	if c.con != nil {
-		c.con.Close()
-	} else {
-		// loop server/client
-		close(c.out)
+	c.closeOnce.Do(func() {
+		if c.closed != nil {
+			close(c.closed)
+		}
+		if c.con != nil {
+			c.con.Close()
+		}
+		netMu.Lock()
+		delete(conuuids, c.uuid)
+		netMu.Unlock()
+	})
+}
+
+func (c *Connection) readBuffered() ([]byte, bool, bool) {
+	select {
+	case m, isOpen := <-c.reliableIn:
+		if !isOpen {
+			return nil, false, true
+		}
+		return m.data, true, false
+	default:
 	}
-	delete(conuuids, c.uuid)
-	// TODO: see loop.Close
+	select {
+	case m, isOpen := <-c.unreliableIn:
+		if !isOpen {
+			return nil, false, true
+		}
+		return m.data, true, false
+	default:
+	}
+	return nil, false, false
 }
 
 func (c *Connection) GetMessage() ([]byte, error) {
-	if c.in == nil {
+	if c.reliableIn == nil && c.unreliableIn == nil {
 		return nil, fmt.Errorf("Connection is not established")
 	}
 	SetTime()
 	select {
-	case m, isOpen := <-c.in:
-		if !isOpen {
-			c.Close()
-			return nil, fmt.Errorf("Connection is not open")
+	case <-c.closed:
+		return nil, fmt.Errorf("Connection is not open")
+	default:
+	}
+	if data, ok, closed := c.readBuffered(); closed {
+		c.Close()
+		return nil, fmt.Errorf("Connection is not open")
+	} else if ok {
+		return data, nil
+	}
+	select {
+	case <-c.closed:
+		return nil, fmt.Errorf("Connection is not open")
+	case <-c.peerClosed:
+		// Re-check incoming channels so messages sent just before peer.Close() are not dropped.
+		if data, ok, _ := c.readBuffered(); ok {
+			return data, nil
 		}
-		return m.data, nil
+		c.Close()
+		return nil, fmt.Errorf("Connection is not open")
 	default:
 		return nil, nil
 	}
 }
 
 func (c *Connection) SendMessage(data []byte) int {
-	if c.out == nil {
+	if c.reliableOut == nil {
 		return -1
 	}
 	SetTime()
 
-	m := make([]byte, 0, len(data)+1)
-	buf := bytes.NewBuffer(m)
-	buf.WriteByte(1)
-	buf.Write(data)
-
-	// there is some mechanism to allow multiple messages into the send buffer
-	// in the original. does this need a larger channel buffer?
-	c.out <- msg{data: buf.Bytes()}
-	if c.canWriteChan != nil {
-		// TODO: there should be a better way to handle both loopback and udp
-		c.canWrite = false
+	select {
+	case <-c.closed:
+		return -1
+	case <-c.peerClosed:
+		c.Close()
+		return -1
+	default:
 	}
-	return 1
+
+	m := make([]byte, len(data)+1)
+	m[0] = 1
+	copy(m[1:], data)
+
+	select {
+	case c.reliableOut <- msg{data: m}:
+		return 1
+	case <-c.closed:
+		return -1
+	case <-c.peerClosed:
+		c.Close()
+		return -1
+	default:
+		return 0
+	}
 }
 
 func (c *Connection) SendUnreliableMessage(data []byte) int {
-	if c.out == nil {
+	if c.unreliableOut == nil {
 		return -1
 	}
 	SetTime()
 
-	if cap(c.out) < (len(c.out) + 1) {
-		log.Printf("Ignored sending as c.out is full? %d, %d",
-			cap(c.out), len(c.out))
-		return 0
+	select {
+	case <-c.closed:
+		return -1
+	case <-c.peerClosed:
+		c.Close()
+		return -1
+	default:
 	}
 
-	m := make([]byte, 0, len(data)+1)
-	buf := bytes.NewBuffer(m)
-	buf.WriteByte(2)
-	buf.Write(data)
+	m := make([]byte, len(data)+1)
+	m[0] = 2
+	copy(m[1:], data)
 
-	// there is some mechanism to allow multiple messages into the send buffer
-	// in the original. does this need a larger channel buffer?
-	c.out <- msg{data: buf.Bytes()}
-	return 1
+	// non-blocking send so unreliable messages never stall when buffer is full
+	select {
+	case c.unreliableOut <- msg{data: m}:
+		return 1
+	case <-c.closed:
+		return -1
+	case <-c.peerClosed:
+		c.Close()
+		return -1
+	default:
+		log.Printf("Ignored sending as c.unreliableOut is full? %d, %d",
+			cap(c.unreliableOut), len(c.unreliableOut))
+		return 0
+	}
 }
 
 func (c *Connection) CanSendMessage() bool {
 	// if channel is disconnected return false
-	if c.out == nil {
+	if c.reliableOut == nil {
 		log.Printf("CanSend nil false")
 		return false
 	}
 	SetTime()
-	if c.canWriteChan != nil {
-		select {
-		case can, ok := <-c.canWriteChan:
-			log.Printf("CanSend can: %v", can)
-			c.canWrite = ok && can
-		default:
-		}
-	}
-	if !c.canWrite {
-		log.Printf("CanSend canWrite false")
+	select {
+	case <-c.closed:
 		return false
+	case <-c.peerClosed:
+		c.Close()
+		return false
+	default:
 	}
-
-	return len(c.out) < cap(c.out)
+	return len(c.reliableOut) < cap(c.reliableOut)
 }
 
 func Shutdown() {
@@ -733,13 +847,18 @@ type listenRequest struct {
 }
 
 func Listening() bool {
+	netMu.RLock()
+	defer netMu.RUnlock()
 	return listenConn != nil
 }
 
 func Listen(numMaxClients int) {
-	maxClients = numMaxClients
 	StopListen()
-	addr, err := net.ResolveUDPAddr("udp", ":"+strconv.Itoa(port))
+	netMu.Lock()
+	maxClients = numMaxClients
+	p := port
+	netMu.Unlock()
+	addr, err := net.ResolveUDPAddr("udp", ":"+strconv.Itoa(p))
 	if err != nil {
 		log.Printf("Listen could not create addr: %v", err)
 		return
@@ -749,24 +868,41 @@ func Listen(numMaxClients int) {
 		log.Printf("Listen could not create connection: %v", err)
 		return
 	}
+	netMu.Lock()
 	listenConn = con
-	go listenToNewClients(listenConn, listenChan)
+	netMu.Unlock()
+	go listenToNewClients(con, listenChan)
+}
+
+func drainLoopAccept() {
+	for {
+		select {
+		case conn := <-loopAcceptChan:
+			conn.Close()
+		default:
+			return
+		}
+	}
 }
 
 func StopListen() {
-	if listenConn != nil {
-		listenConn.Close()
-		listenConn = nil
+	netMu.Lock()
+	con := listenConn
+	listenConn = nil
+	netMu.Unlock()
+	if con != nil {
+		con.Close()
 		// Just drain pending connection requests
-		for {
+		for draining := true; draining; {
 			select {
 			case <-listenChan:
 				log.Printf("draining listenChan")
 			default:
-				return
+				draining = false
 			}
 		}
 	}
+	drainLoopAccept()
 }
 
 const (

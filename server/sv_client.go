@@ -253,8 +253,7 @@ TimeoutLoop:
 				s[i] = true
 				continue
 			}
-			if c.CanSendMessage() {
-				c.netConnection.SendMessage(data)
+			if c.netConnection.SendMessage(data) != 0 {
 				s[i] = true
 			}
 		}
