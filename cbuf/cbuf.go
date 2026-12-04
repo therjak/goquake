@@ -4,6 +4,7 @@ package cbuf
 
 import (
 	"strings"
+	"sync"
 )
 
 var (
@@ -11,6 +12,7 @@ var (
 )
 
 type CommandBuffer struct {
+	mu sync.Mutex
 	// original: buffer of 8192 byte size
 	buf string
 
@@ -21,7 +23,12 @@ type CommandBuffer struct {
 }
 
 func (c *CommandBuffer) Execute() {
-	for len(c.buf) != 0 {
+	for {
+		c.mu.Lock()
+		if len(c.buf) == 0 {
+			c.mu.Unlock()
+			return
+		}
 		i := 0
 		quote := false
 	LineLoop:
@@ -46,21 +53,32 @@ func (c *CommandBuffer) Execute() {
 			i++
 		}
 		c.buf = c.buf[i:]
-		c.ex.execute(c, line)
+		ex := c.ex
+		c.mu.Unlock()
+
+		ex.execute(c, line)
+
+		c.mu.Lock()
 		if c.wait {
 			// wait for the next frame to continue executing
 			c.wait = false
+			c.mu.Unlock()
 			return
 		}
+		c.mu.Unlock()
 	}
 }
 
 func (c *CommandBuffer) AddText(text string) {
+	c.mu.Lock()
 	c.buf = c.buf + text
+	c.mu.Unlock()
 }
 
 func (c *CommandBuffer) InsertText(text string) {
+	c.mu.Lock()
 	c.buf = text + "\n" + c.buf
+	c.mu.Unlock()
 }
 
 func (c *CommandBuffer) SetCommandExecutors(e []Efunc) {
@@ -71,15 +89,21 @@ func (c *CommandBuffer) SetCommandExecutors(e []Efunc) {
 		}
 		name := strings.ToLower(n[0].String())
 		if name == "wait" {
+			cb.mu.Lock()
 			cb.wait = true
+			cb.mu.Unlock()
 			return true, nil
 		}
 		return false, nil
 	}
+	c.mu.Lock()
 	c.ex = append([]Efunc{wait}, e...)
+	c.mu.Unlock()
 }
 
 func (c *CommandBuffer) Buf() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return c.buf
 }
 

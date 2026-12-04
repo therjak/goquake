@@ -2,14 +2,24 @@
 
 package conlog
 
+import "sync"
+
 var (
-	p func(string, ...any)
+	mu sync.RWMutex
+	p  func(string, ...any)
 )
 
 func SetPrintf(f func(string, ...any)) {
+	mu.Lock()
 	p = f
+	mu.Unlock()
 }
 
 func Printf(format string, v ...any) {
-	p(format, v...)
+	mu.RLock()
+	fn := p
+	mu.RUnlock()
+	if fn != nil {
+		fn(format, v...)
+	}
 }

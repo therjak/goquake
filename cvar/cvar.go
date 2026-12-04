@@ -7,13 +7,30 @@ import (
 	"log/slog"
 	"sort"
 	"strconv"
+	"sync"
 
 	"goquake/cbuf"
 	"goquake/cmd"
 	"goquake/conlog"
 )
 
-type Cvars map[string]*Cvar
+type Cvars struct {
+	mu   sync.RWMutex
+	vars map[string]*Cvar
+}
+
+func NewCvars() *Cvars {
+	return &Cvars{
+		vars: make(map[string]*Cvar),
+	}
+}
+
+func (c *Cvars) Get(name string) (*Cvar, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	cv, ok := c.vars[name]
+	return cv, ok
+}
 
 type flag uint64
 
@@ -37,6 +54,7 @@ const (
 type CallbackFunc func(cv *Cvar)
 
 type Cvar struct {
+	mu       sync.RWMutex
 	callback CallbackFunc
 	name     string
 	// stringValue is the truth, value the derived one
@@ -52,34 +70,48 @@ type Cvar struct {
 }
 
 func (cv *Cvar) Archive() bool {
+	cv.mu.RLock()
+	defer cv.mu.RUnlock()
 	return cv.archive
 }
 
 func (cv *Cvar) Notify() bool {
+	cv.mu.RLock()
+	defer cv.mu.RUnlock()
 	return cv.notify
 }
 
 func (cv *Cvar) UserDefined() bool {
+	cv.mu.RLock()
+	defer cv.mu.RUnlock()
 	return cv.user
 }
 
 func (cv *Cvar) SetA() bool {
+	cv.mu.RLock()
+	defer cv.mu.RUnlock()
 	return cv.seta
 }
 
 func (cv *Cvar) SetCallback(cb CallbackFunc) {
+	cv.mu.Lock()
 	cv.callback = cb
+	cv.mu.Unlock()
 }
 
 func (cv *Cvar) SetByString(s string) {
+	cv.mu.Lock()
 	if cv.rom {
+		cv.mu.Unlock()
 		return
 	}
 	cv.stringValue = s
 	pf, _ := strconv.ParseFloat(cv.stringValue, 32)
 	cv.value = float32(pf)
-	if cv.callback != nil {
-		cv.callback(cv)
+	cb := cv.callback
+	cv.mu.Unlock()
+	if cb != nil {
+		cb(cv)
 	}
 }
 
@@ -88,6 +120,8 @@ func (cv *Cvar) Reset() {
 }
 
 func (cv *Cvar) String() string {
+	cv.mu.RLock()
+	defer cv.mu.RUnlock()
 	return cv.stringValue
 }
 
@@ -96,6 +130,8 @@ func (cv *Cvar) Name() string {
 }
 
 func (cv *Cvar) Value() float32 {
+	cv.mu.RLock()
+	defer cv.mu.RUnlock()
 	return cv.value
 }
 
@@ -118,6 +154,8 @@ func (cv *Cvar) Toggle() {
 }
 
 func (cv *Cvar) Bool() bool {
+	cv.mu.RLock()
+	defer cv.mu.RUnlock()
 	return cv.stringValue != "0"
 }
 
@@ -143,19 +181,23 @@ func New(name, value string, flags flag) *Cvar {
 }
 
 func (c *Cvars) All() []*Cvar {
-	var r []*Cvar
-	for _, cv := range *c {
+	c.mu.RLock()
+	r := make([]*Cvar, 0, len(c.vars))
+	for _, cv := range c.vars {
 		r = append(r, cv)
 	}
+	c.mu.RUnlock()
 	sort.Slice(r, func(i, j int) bool { return (r)[i].name < (r)[j].name })
 	return r
 }
 
 func (c *Cvars) Add(cv *Cvar) error {
-	if _, ok := (*c)[cv.name]; ok {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.vars[cv.name]; ok {
 		return fmt.Errorf("Can't register variable %s, already defined\n", cv.name)
 	}
-	(*c)[cv.name] = cv
+	c.vars[cv.name] = cv
 	return nil
 }
 
@@ -166,7 +208,7 @@ func (c *Cvars) Execute() func(cb *cbuf.CommandBuffer, a cbuf.Arguments) (bool, 
 			return false, nil
 		}
 		n := args[0].String()
-		cv, ok := (*c)[n]
+		cv, ok := c.Get(n)
 		if !ok {
 			return false, nil
 		}
@@ -190,13 +232,17 @@ func (c *Cvars) set(cs *cmd.Commands) func(a cbuf.Arguments) error {
 				conlog.Printf("conflict with command\n")
 				return nil
 			}
-			if cv, ok := (*c)[name]; ok {
-				cv.SetByString(value)
-			} else {
-				cv := New(name, value, NONE)
-				(*c)[name] = cv
+			c.mu.Lock()
+			cv, ok := c.vars[name]
+			if !ok {
+				cv = New(name, value, NONE)
 				cv.user = true
+				c.vars[name] = cv
+				c.mu.Unlock()
+				return nil
 			}
+			c.mu.Unlock()
+			cv.SetByString(value)
 		default:
 			conlog.Printf("set <cvar> <value>\n")
 		}
@@ -214,16 +260,22 @@ func (c *Cvars) seta(cs *cmd.Commands) func(a cbuf.Arguments) error {
 				conlog.Printf("conflict with command\n")
 				return nil
 			}
-			if cv, ok := (*c)[name]; ok {
-				cv.SetByString(value)
-				cv.seta = true
-			} else {
-				cv := New(name, value, NONE)
-				(*c)[name] = cv
+			c.mu.Lock()
+			cv, ok := c.vars[name]
+			if !ok {
+				cv = New(name, value, NONE)
 				cv.seta = true
 				cv.archive = true
 				cv.user = true
+				c.vars[name] = cv
+				c.mu.Unlock()
+				return nil
 			}
+			c.mu.Unlock()
+			cv.SetByString(value)
+			cv.mu.Lock()
+			cv.seta = true
+			cv.mu.Unlock()
 		default:
 			conlog.Printf("seta <cvar> <value>\n")
 		}
@@ -237,7 +289,7 @@ func (c *Cvars) toggle() func(a cbuf.Arguments) error {
 		switch len(args) {
 		case 1:
 			arg := args[0].String()
-			if cv, ok := (*c)[arg]; ok {
+			if cv, ok := c.Get(arg); ok {
 				cv.Toggle()
 			} else {
 				slog.Debug("toggle: Cvar not found", slog.String("cvar", arg))
@@ -251,7 +303,7 @@ func (c *Cvars) toggle() func(a cbuf.Arguments) error {
 }
 
 func (c *Cvars) incr(n string, v float32) {
-	if cv, ok := (*c)[n]; ok {
+	if cv, ok := c.Get(n); ok {
 		cv.SetValue(cv.Value() + v)
 	} else {
 		slog.Debug("Incr: Cvar not found", slog.String("cvar", n))
@@ -282,7 +334,7 @@ func (c *Cvars) reset() func(a cbuf.Arguments) error {
 		switch len(args) {
 		case 1:
 			arg := args[0].String()
-			if cv, ok := (*c)[arg]; ok {
+			if cv, ok := c.Get(arg); ok {
 				cv.Reset()
 			} else {
 				slog.Debug("Reset: Cvar not found", slog.String("cvar", arg))
@@ -298,7 +350,7 @@ func (c *Cvars) reset() func(a cbuf.Arguments) error {
 func (c *Cvars) resetAll() func(_ cbuf.Arguments) error {
 	return func(_ cbuf.Arguments) error {
 		// bail if args not empty?
-		for _, cv := range *c {
+		for _, cv := range c.All() {
 			cv.Reset()
 		}
 		return nil
@@ -308,7 +360,7 @@ func (c *Cvars) resetAll() func(_ cbuf.Arguments) error {
 func (c *Cvars) resetCfg() func(_ cbuf.Arguments) error {
 	return func(_ cbuf.Arguments) error {
 		// bail if args not empty?
-		for _, cv := range *c {
+		for _, cv := range c.All() {
 			if cv.Archive() {
 				cv.Reset()
 			}
@@ -333,7 +385,8 @@ func (c *Cvars) list() func(a cbuf.Arguments) error {
 }
 
 func (c *Cvars) fullList() {
-	for _, v := range *c {
+	all := c.All()
+	for _, v := range all {
 		conlog.Printf("%s%s %s \"%s\"\n",
 			func() string {
 				if v.Archive() {
@@ -350,7 +403,7 @@ func (c *Cvars) fullList() {
 			v.Name(),
 			v.String())
 	}
-	conlog.Printf("%v cvars\n", len(*c))
+	conlog.Printf("%v cvars\n", len(all))
 }
 
 func (c *Cvars) partialList(p cbuf.QArg) {
@@ -367,7 +420,7 @@ func (c *Cvars) cycle() func(a cbuf.Arguments) error {
 			conlog.Printf("cycle <cvar> <value list>: cycle cvar through a list of values\n")
 			return nil
 		}
-		cv, ok := (*c)[args[0].String()]
+		cv, ok := c.Get(args[0].String())
 		if !ok {
 			conlog.Printf("Cvar_Set: variable %v not found\n", args[0].String())
 			return nil

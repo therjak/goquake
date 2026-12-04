@@ -3,6 +3,8 @@
 package cbuf
 
 import (
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -30,5 +32,44 @@ func TestWait(t *testing.T) {
 	c.Execute()
 	if runCount != 3 {
 		t.Errorf("runCount=%v, want %v", runCount, 3)
+	}
+}
+
+func TestCommandBufferConcurrent(t *testing.T) {
+	c := &CommandBuffer{}
+	var count atomic.Int64
+	c.SetCommandExecutors([]Efunc{
+		func(cb *CommandBuffer, a Arguments) (bool, error) {
+			args := a.Args()
+			if len(args) > 0 && args[0].String() == "reentrant" {
+				cb.AddText("nested\n")
+			}
+			count.Add(1)
+			return true, nil
+		},
+	})
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := range 100 {
+			if i%10 == 0 {
+				c.AddText("reentrant\n")
+			} else {
+				c.AddText("cmd\n")
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 100 {
+			c.Execute()
+		}
+	}()
+	wg.Wait()
+	c.Execute()
+	if got := count.Load(); got != 110 {
+		t.Errorf("executed %d commands, want 110", got)
 	}
 }

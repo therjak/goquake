@@ -162,6 +162,7 @@ var (
 	ServerFreezeNonClients = cvar.New("sv_freezenonclients", "0", cvar.NONE)
 	ServerFriction         = cvar.New("sv_friction", "4", cvar.NOTIFY|cvar.SERVERINFO)
 	ServerGravity          = cvar.New("sv_gravity", "800", cvar.NOTIFY|cvar.SERVERINFO)
+	ServerTickRate         = cvar.New("sv_tickrate", "72", cvar.ARCHIVE)
 	ServerIdealPitchScale  = cvar.New("sv_idealpitchscale", "0.8", cvar.NONE)
 	ServerMaxSpeed         = cvar.New("sv_maxspeed", "320", cvar.NOTIFY|cvar.SERVERINFO)
 	ServerMaxVelocity      = cvar.New("sv_maxvelocity", "2000", cvar.NONE)
@@ -840,6 +841,9 @@ func Register(c *cvar.Cvars) error {
 	if err := c.Add(ServerGravity); err != nil {
 		return err
 	}
+	if err := c.Add(ServerTickRate); err != nil {
+		return err
+	}
 
 	if err := c.Add(ServerIdealPitchScale); err != nil {
 		return err
@@ -1020,8 +1024,7 @@ func Register(c *cvar.Cvars) error {
 }
 
 func New() *cvar.Cvars {
-	cs := make(cvar.Cvars)
-	return &cs
+	return cvar.NewCvars()
 }
 
 func CalcRoll(angles, velocity vec.Vec3) float32 {
