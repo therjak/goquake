@@ -577,14 +577,14 @@ func (v *virtualMachine) ExecuteProgram(fnum int32, s *Server) error {
 			operatorSTOREP_S,
 			operatorSTOREP_FNC: // pointers
 			o := OPBI()
-			entvars.Set0RawI(o, OPAI())
+			s.entvars.Set0RawI(o, OPAI())
 
 		case operatorSTOREP_V:
 			o := OPBI()
 			value := OPAV()
-			entvars.Set0RawF(o, value[0])
-			entvars.Set0RawF(o+4, value[1])
-			entvars.Set0RawF(o+8, value[2])
+			s.entvars.Set0RawF(o, value[0])
+			s.entvars.Set0RawF(o+4, value[1])
+			s.entvars.Set0RawF(o+8, value[2])
 
 		case operatorADDRESS:
 			ed := OPAI()
@@ -594,21 +594,21 @@ func (v *virtualMachine) ExecuteProgram(fnum int32, s *Server) error {
 				v.abort()
 				return errProgram
 			}
-			setOPCI(entvars.Address(OPAI(), OPBI()))
+			setOPCI(s.entvars.Address(OPAI(), OPBI()))
 
 		case operatorLOAD_F,
 			operatorLOAD_FLD,
 			operatorLOAD_ENT,
 			operatorLOAD_S,
 			operatorLOAD_FNC:
-			i := entvars.RawI(OPAI(), +OPBI())
+			i := s.entvars.RawI(OPAI(), +OPBI())
 			setOPCI(i)
 
 		case operatorLOAD_V:
 			ve := [3]float32{
-				entvars.RawF(OPAI(), OPBI()),
-				entvars.RawF(OPAI(), OPBI()+1),
-				entvars.RawF(OPAI(), OPBI()+2),
+				s.entvars.RawF(OPAI(), OPBI()),
+				s.entvars.RawF(OPAI(), OPBI()+1),
+				s.entvars.RawF(OPAI(), OPBI()+2),
 			}
 			setOPCV(ve)
 
@@ -675,7 +675,7 @@ func (v *virtualMachine) ExecuteProgram(fnum int32, s *Server) error {
 			}
 
 		case operatorSTATE:
-			ev := entvars.Get(int(v.prog.Globals.Self))
+			ev := s.entvars.Get(int(v.prog.Globals.Self))
 			ev.NextThink = v.prog.Globals.Time + 0.1
 			ev.Frame = OPAF()
 			ev.Think = OPBI()

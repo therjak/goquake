@@ -73,14 +73,10 @@ type SVClient struct {
 	badRead bool
 }
 
-var (
-	sv_clients []*SVClient
-)
-
-func CreateSVClients() {
-	sv_clients = make([]*SVClient, svs.maxClientsLimit)
-	for i := range sv_clients {
-		sv_clients[i] = &SVClient{
+func (s *Server) createSVClients() {
+	s.clients = make([]*SVClient, s.svs.maxClientsLimit)
+	for i := range s.clients {
+		s.clients[i] = &SVClient{
 			id: i,
 		}
 	}
@@ -91,17 +87,15 @@ func (s *Server) BroadcastPrintf(format string, v ...any) {
 }
 
 func (s *Server) BroadcastPrint(m string) {
-	for _, c := range sv_clients {
+	for _, c := range s.clients {
 		if c.active && c.spawned {
 			c.Print(m)
 		}
 	}
 }
 
-// TODO: HostClient/host_client should get removed. It is only used in hostcmd.go
-// and the playerEdictId should be sufficient.
-func HostClient() *SVClient {
-	return sv_clients[host_client]
+func (s *Server) hostClientRef() *SVClient {
+	return s.clients[s.hostClient]
 }
 
 func (sc *SVClient) Printf(format string, v ...any) {
@@ -131,7 +125,7 @@ func (s *Server) checkForNewClients() error {
 			return nil
 		}
 		foundFree := false
-		for _, c := range sv_clients {
+		for _, c := range s.clients {
 			if c.active {
 				continue
 			}
@@ -196,12 +190,12 @@ func (s *Server) Drop(sc *SVClient, crash bool) error {
 		if sc.spawned {
 			// call the prog function for removing a client
 			// this will set the body to a dead frame, among other things
-			saveSelf := progsdat.Globals.Self
-			progsdat.Globals.Self = int32(sc.edictId)
-			if err := s.vm.ExecuteProgram(progsdat.Globals.ClientDisconnect, s); err != nil {
+			saveSelf := s.progsdat.Globals.Self
+			s.progsdat.Globals.Self = int32(sc.edictId)
+			if err := s.vm.ExecuteProgram(s.progsdat.Globals.ClientDisconnect, s); err != nil {
 				return err
 			}
-			progsdat.Globals.Self = saveSelf
+			s.progsdat.Globals.Self = saveSelf
 		}
 		log.Printf("Client %s removed", sc.name)
 	}
@@ -210,7 +204,7 @@ func (s *Server) Drop(sc *SVClient, crash bool) error {
 	sc.Close()
 
 	// send notification to all clients
-	for _, c := range sv_clients {
+	for _, c := range s.clients {
 		if !c.active {
 			continue
 		}
@@ -227,37 +221,37 @@ func (s *Server) Drop(sc *SVClient, crash bool) error {
 	return nil
 }
 
-func SendReconnectToAll() {
-	s := "reconnect\n\x00"
-	m := make([]byte, 0, len(s)+1)
+func (s *Server) sendReconnectToAll() {
+	str := "reconnect\n\x00"
+	m := make([]byte, 0, len(str)+1)
 	buf := bytes.NewBuffer(m)
 	buf.WriteByte(svc.StuffText)
-	buf.WriteString(s)
-	SendToAll(buf.Bytes())
+	buf.WriteString(str)
+	s.sendToAll(buf.Bytes())
 }
 
-func SendToAll(data []byte) {
+func (s *Server) sendToAll(data []byte) {
 	// We try for 5 seconds to send the message to everyone
-	s := make([]bool, len(sv_clients))
+	sent := make([]bool, len(s.clients))
 	start := time.Now()
 TimeoutLoop:
 	for {
 		if time.Since(start) > 5*time.Second {
 			return
 		}
-		for i, c := range sv_clients {
-			if s[i] {
+		for i, c := range s.clients {
+			if sent[i] {
 				continue
 			}
 			if !c.active {
-				s[i] = true
+				sent[i] = true
 				continue
 			}
 			if c.netConnection.SendMessage(data) != 0 {
-				s[i] = true
+				sent[i] = true
 			}
 		}
-		for _, c := range s {
+		for _, c := range sent {
 			if !c {
 				// There is no need to spin too fast, we are waiting for
 				// the last ACK of one of the clients.
@@ -279,7 +273,7 @@ func (s *Server) SendServerinfo(sc *SVClient) {
 	m.WriteByte(svc.Print)
 	m.WriteString(
 		fmt.Sprintf("%s\nGOQUAKE %1.2f SERVER (%d CRC)\n",
-			[]byte{2}, version.Base, progsdat.CRC))
+			[]byte{2}, version.Base, s.progsdat.CRC))
 
 	m.WriteByte(int(svc.ServerInfo))
 	m.WriteLong(int(s.protocol))
@@ -288,7 +282,7 @@ func (s *Server) SendServerinfo(sc *SVClient) {
 		m.WriteLong(int(s.protocolFlags))
 	}
 
-	sc.msg.WriteByte(svs.maxClients)
+	sc.msg.WriteByte(s.svs.maxClients)
 
 	if !cvars.Coop.Bool() && cvars.DeathMatch.Bool() {
 		m.WriteByte(svc.GameDeathmatch)
@@ -296,7 +290,7 @@ func (s *Server) SendServerinfo(sc *SVClient) {
 		m.WriteByte(svc.GameCoop)
 	}
 
-	sm, err := progsdat.String(entvars.Get(0).Message)
+	sm, err := s.progsdat.String(s.entvars.Get(0).Message)
 	if err != nil {
 		sm = ""
 	}
@@ -319,8 +313,8 @@ func (s *Server) SendServerinfo(sc *SVClient) {
 	m.WriteByte(0)
 
 	m.WriteByte(svc.CDTrack)
-	m.WriteByte(int(entvars.Get(0).Sounds))
-	m.WriteByte(int(entvars.Get(0).Sounds))
+	m.WriteByte(int(s.entvars.Get(0).Sounds))
+	m.WriteByte(int(s.entvars.Get(0).Sounds))
 
 	m.WriteByte(svc.SetView)
 	m.WriteShort(sc.edictId)
@@ -361,7 +355,7 @@ func (sc *SVClient) ReadClientMessage(s *Server) (bool, error) {
 			case protos.Cmd_Disconnect_case:
 				return false, nil
 			case protos.Cmd_StringCmd_case:
-				if sc != HostClient() {
+				if sc != s.hostClientRef() {
 					log.Fatalf("HostClient differs")
 				}
 				scmd := cmd.GetStringCmd()
@@ -461,7 +455,7 @@ func (sc *SVClient) ReadClientMessage(s *Server) (bool, error) {
 				sc.pingTimes[sc.numPings%len(sc.pingTimes)] = s.time - mc.GetMessageTime()
 				sc.numPings++
 				sc.numPings %= len(sc.pingTimes)
-				ev := entvars.Get(sc.edictId)
+				ev := s.entvars.Get(sc.edictId)
 				ev.VAngle[0] = mc.GetPitch()
 				ev.VAngle[1] = mc.GetYaw()
 				ev.VAngle[2] = mc.GetRoll()
@@ -501,7 +495,7 @@ func (s *Server) colorCmd(sc *SVClient, a cbuf.Arguments) *protos.UpdateColors {
 	}
 	color := t*16 + b
 	sc.colors = color
-	entvars.Get(sc.edictId).Team = float32(b + 1)
+	s.entvars.Get(sc.edictId).Team = float32(b + 1)
 	return protos.UpdateColors_builder{
 		Player:   int32(sc.id),
 		NewColor: int32(color),
@@ -509,10 +503,10 @@ func (s *Server) colorCmd(sc *SVClient, a cbuf.Arguments) *protos.UpdateColors {
 }
 
 func (s *Server) flyCmd(sc *SVClient, a cbuf.Arguments) {
-	if progsdat.Globals.DeathMatch != 0 {
+	if s.progsdat.Globals.DeathMatch != 0 {
 		return
 	}
-	ev := entvars.Get(sc.edictId)
+	ev := s.entvars.Get(sc.edictId)
 	m := int32(ev.MoveType)
 	args := a.Args()
 	switch len(args) {
@@ -541,10 +535,10 @@ func (s *Server) flyCmd(sc *SVClient, a cbuf.Arguments) {
 
 func (s *Server) godCmd(sc *SVClient, a cbuf.Arguments) {
 	args := a.Args()[1:]
-	if progsdat.Globals.DeathMatch != 0 {
+	if s.progsdat.Globals.DeathMatch != 0 {
 		return
 	}
-	ev := entvars.Get(sc.edictId)
+	ev := s.entvars.Get(sc.edictId)
 	f := int32(ev.Flags)
 	const flag = progs.FlagGodMode
 	switch len(args) {
@@ -564,26 +558,26 @@ func (s *Server) godCmd(sc *SVClient, a cbuf.Arguments) {
 }
 
 func (s *Server) killCmd(sc *SVClient, time float32, a cbuf.Arguments) error {
-	ev := entvars.Get(sc.edictId)
+	ev := s.entvars.Get(sc.edictId)
 
 	if ev.Health <= 0 {
 		sc.Printf("Can't suicide -- already dead!\n")
 		return nil
 	}
 
-	progsdat.Globals.Time = time
-	progsdat.Globals.Self = int32(sc.edictId)
-	if err := s.vm.ExecuteProgram(progsdat.Globals.ClientKill, s); err != nil {
+	s.progsdat.Globals.Time = time
+	s.progsdat.Globals.Self = int32(sc.edictId)
+	if err := s.vm.ExecuteProgram(s.progsdat.Globals.ClientKill, s); err != nil {
 		return err
 	}
 	return nil
 }
 
 func (s *Server) noClipCmd(sc *SVClient, a cbuf.Arguments) {
-	if progsdat.Globals.DeathMatch != 0 {
+	if s.progsdat.Globals.DeathMatch != 0 {
 		return
 	}
-	ev := entvars.Get(sc.edictId)
+	ev := s.entvars.Get(sc.edictId)
 	m := int32(ev.MoveType)
 	args := a.Args()[1:]
 	switch len(args) {
@@ -607,10 +601,10 @@ func (s *Server) noClipCmd(sc *SVClient, a cbuf.Arguments) {
 }
 
 func (s *Server) noTargetCmd(sc *SVClient, a cbuf.Arguments) {
-	if progsdat.Globals.DeathMatch != 0 {
+	if s.progsdat.Globals.DeathMatch != 0 {
 		return
 	}
-	ev := entvars.Get(sc.edictId)
+	ev := s.entvars.Get(sc.edictId)
 	f := int32(ev.Flags)
 	const flag = progs.FlagNoTarget
 	args := a.Args()[1:]
@@ -631,14 +625,14 @@ func (s *Server) noTargetCmd(sc *SVClient, a cbuf.Arguments) {
 }
 
 func (s *Server) playerName(sc *SVClient) string {
-	ev := entvars.Get(sc.edictId)
-	name, _ := progsdat.String(ev.NetName)
+	ev := s.entvars.Get(sc.edictId)
+	name, _ := s.progsdat.String(ev.NetName)
 	return name
 }
 
 func (s *Server) pingCmd(sc *SVClient, a cbuf.Arguments) {
 	sc.Printf("Client ping times:\n")
-	for _, ac := range sv_clients {
+	for _, ac := range s.clients {
 		if !ac.active {
 			continue
 		}
@@ -658,10 +652,10 @@ func (s *Server) preSpawnCmd(sc *SVClient, signon []byte) {
 }
 
 func (s *Server) setPosCmd(sc *SVClient, a cbuf.Arguments) error {
-	if progsdat.Globals.DeathMatch != 0 {
+	if s.progsdat.Globals.DeathMatch != 0 {
 		return nil
 	}
-	ev := entvars.Get(sc.edictId)
+	ev := s.entvars.Get(sc.edictId)
 	args := a.Args()
 	switch len(args) {
 	case 7:
@@ -711,21 +705,21 @@ func (s *Server) spawnCmd(sc *SVClient) error {
 		// if this is the last client to be connected, unpause
 		s.paused = false
 	} else {
-		entvars.Clear(sc.edictId)
-		ev := entvars.Get(sc.edictId)
+		s.entvars.Clear(sc.edictId)
+		ev := s.entvars.Get(sc.edictId)
 		ev.ColorMap = float32(sc.edictId)
 		ev.Team = float32((sc.colors & 15) + 1)
-		ev.NetName = progsdat.AddString(sc.name)
-		progsdat.Globals.Parm = sc.spawnParams
-		progsdat.Globals.Time = s.time
-		progsdat.Globals.Self = int32(sc.edictId)
-		if err := s.vm.ExecuteProgram(progsdat.Globals.ClientConnect, s); err != nil {
+		ev.NetName = s.progsdat.AddString(sc.name)
+		s.progsdat.Globals.Parm = sc.spawnParams
+		s.progsdat.Globals.Time = s.time
+		s.progsdat.Globals.Self = int32(sc.edictId)
+		if err := s.vm.ExecuteProgram(s.progsdat.Globals.ClientConnect, s); err != nil {
 			return err
 		}
 		if time.Since(sc.ConnectTime()).Seconds() <= float64(s.time) {
 			log.Printf("%v entered the game\n", sc.name)
 		}
-		if err := s.vm.ExecuteProgram(progsdat.Globals.PutClientInServer, s); err != nil {
+		if err := s.vm.ExecuteProgram(s.progsdat.Globals.PutClientInServer, s); err != nil {
 			return err
 		}
 	}
@@ -736,9 +730,9 @@ func (s *Server) spawnCmd(sc *SVClient) error {
 	// send time of update
 	svc.WriteTime(s.time, s.protocol, s.protocolFlags, &sc.msg)
 
-	for i, scs := range sv_clients {
-		if i >= svs.maxClients {
-			// TODO: figure out why it ever makes sense to have len(sv_clients) svs.maxClients
+	for i, scs := range s.clients {
+		if i >= s.svs.maxClients {
+			// TODO: figure out why it ever makes sense to have len(s.clients) svs.maxClients
 			break
 		}
 		un := protos.UpdateName_builder{
@@ -767,19 +761,19 @@ func (s *Server) spawnCmd(sc *SVClient) error {
 
 	sc.msg.WriteByte(svc.UpdateStat)
 	sc.msg.WriteByte(svc.StatTotalSecrets)
-	sc.msg.WriteLong(int(progsdat.Globals.TotalSecrets))
+	sc.msg.WriteLong(int(s.progsdat.Globals.TotalSecrets))
 
 	sc.msg.WriteByte(svc.UpdateStat)
 	sc.msg.WriteByte(svc.StatTotalMonsters)
-	sc.msg.WriteLong(int(progsdat.Globals.TotalMonsters))
+	sc.msg.WriteLong(int(s.progsdat.Globals.TotalMonsters))
 
 	sc.msg.WriteByte(svc.UpdateStat)
 	sc.msg.WriteByte(svc.StatSecrets)
-	sc.msg.WriteLong(int(progsdat.Globals.FoundSecrets))
+	sc.msg.WriteLong(int(s.progsdat.Globals.FoundSecrets))
 
 	sc.msg.WriteByte(svc.UpdateStat)
 	sc.msg.WriteByte(svc.StatMonsters)
-	sc.msg.WriteLong(int(progsdat.Globals.KilledMonsters))
+	sc.msg.WriteLong(int(s.progsdat.Globals.KilledMonsters))
 
 	// send a fixangle
 	// Never send a roll angle, because savegames can catch the server
@@ -787,16 +781,16 @@ func (s *Server) spawnCmd(sc *SVClient) error {
 	// and it won't happen if the game was just loaded, so you wind up
 	// with a permanent head tilt
 	sa := protos.Coord_builder{
-		X: entvars.Get(sc.edictId).Angles[0],
-		Y: entvars.Get(sc.edictId).Angles[1],
+		X: s.entvars.Get(sc.edictId).Angles[0],
+		Y: s.entvars.Get(sc.edictId).Angles[1],
 		Z: 0,
 	}.Build()
 	svc.WriteSetAngle(sa, s.protocol, s.protocolFlags, &sc.msg)
 
-	msgBuf.Reset()
-	msgBufMaxLen = protocol.MaxDatagram
+	s.msgBuf.Reset()
+	s.msgBufMaxLen = protocol.MaxDatagram
 	s.WriteClientdataToMessage(sc.edictId)
-	sc.msg.WriteBytes(msgBuf.Bytes())
+	sc.msg.WriteBytes(s.msgBuf.Bytes())
 
 	sc.msg.WriteByte(svc.SignonNum)
 	sc.msg.WriteByte(3)
@@ -805,10 +799,10 @@ func (s *Server) spawnCmd(sc *SVClient) error {
 }
 
 func (s *Server) giveCmd(sc *SVClient, a cbuf.Arguments) {
-	if progsdat.Globals.DeathMatch != 0 {
+	if s.progsdat.Globals.DeathMatch != 0 {
 		return
 	}
-	ev := entvars.Get(sc.edictId)
+	ev := s.entvars.Get(sc.edictId)
 	args := a.Args()
 	if len(args) == 1 {
 		return
@@ -1015,7 +1009,7 @@ func (s *Server) tellCmd(sc *SVClient, a cbuf.Arguments) {
 		return
 	}
 	text := fmt.Sprintf("%s: %s\n", sc.name, a.Message())
-	for _, ac := range sv_clients {
+	for _, ac := range s.clients {
 		if !ac.active || !ac.spawned {
 			continue
 		}
@@ -1034,7 +1028,7 @@ func (s *Server) kickCmd(sc *SVClient, a cbuf.Arguments) error {
 		return nil
 	}
 	// TODO(therjak): admin mode
-	if !sc.admin && progsdat.Globals.DeathMatch != 0 {
+	if !sc.admin && s.progsdat.Globals.DeathMatch != 0 {
 		return nil
 	}
 
@@ -1043,17 +1037,17 @@ func (s *Server) kickCmd(sc *SVClient, a cbuf.Arguments) error {
 
 	if len(args) > 1 && args[0].String() == "#" {
 		i := args[1].Int() - 1
-		if i < 0 || i >= svs.maxClients {
+		if i < 0 || i >= s.svs.maxClients {
 			return nil
 		}
-		toKick = sv_clients[i]
+		toKick = s.clients[i]
 		if !toKick.active {
 			return nil
 		}
 		message = strings.TrimLeft(message, "1234567890")
 		message = strings.TrimLeftFunc(message, unicode.IsSpace)
 	} else {
-		for _, c := range sv_clients {
+		for _, c := range s.clients {
 			if !c.active {
 				continue
 			}
@@ -1092,7 +1086,7 @@ func (s *Server) nameCmd(sc *SVClient, a cbuf.Arguments) *protos.UpdateName {
 		log.Printf("%s renamed to %s\n", sc.name, newName)
 	}
 	sc.name = newName
-	entvars.Get(sc.edictId).NetName = progsdat.AddString(newName)
+	s.entvars.Get(sc.edictId).NetName = s.progsdat.AddString(newName)
 
 	// send notification to all clients
 	return protos.UpdateName_builder{
@@ -1108,20 +1102,20 @@ func (s *Server) statusCmd(sc *SVClient, mapname string) {
 	sc.Printf("tcp/ip:  %s\n", net.Address())
 	sc.Printf("map:     %s\n", mapname)
 	active := 0
-	for _, ac := range sv_clients {
+	for _, ac := range s.clients {
 		if ac.active {
 			active++
 		}
 	}
-	sc.Printf("players: %d active (%d max)\n\n", active, svs.maxClients)
+	sc.Printf("players: %d active (%d max)\n\n", active, s.svs.maxClients)
 	ntime := net.Time()
-	for i, ac := range sv_clients {
+	for i, ac := range s.clients {
 		if !ac.active {
 			continue
 		}
 		d := ntime.Sub(ac.ConnectTime())
 		d = d.Truncate(time.Second)
-		ev := entvars.Get(sc.edictId)
+		ev := s.entvars.Get(sc.edictId)
 		sc.Printf("#%-2d %-16.16s  %3d  %9s\n", i+1, ac.name, int(ev.Frags), d.String())
 		sc.Printf("   %s\n", ac.Address())
 	}
@@ -1132,12 +1126,12 @@ func (s *Server) sayCmd(sc *SVClient, team bool, a cbuf.Arguments) {
 		return
 	}
 	text := fmt.Sprintf("\001%s: %s\n", sc.name, a.ArgumentString())
-	for _, ac := range sv_clients {
+	for _, ac := range s.clients {
 		if !ac.active || !ac.spawned {
 			continue
 		}
 		if team &&
-			entvars.Get(ac.edictId).Team != entvars.Get(sc.edictId).Team {
+			s.entvars.Get(ac.edictId).Team != s.entvars.Get(sc.edictId).Team {
 			continue
 		}
 		ac.Print(text)
@@ -1148,10 +1142,10 @@ func (s *Server) sayCmd(sc *SVClient, team bool, a cbuf.Arguments) {
 }
 
 func (s *Server) runClients() error {
-	for i := 0; i < svs.maxClients; i++ {
-		host_client = i
+	for i := 0; i < s.svs.maxClients; i++ {
+		s.hostClient = i
 
-		hc := sv_clients[i]
+		hc := s.clients[i]
 		if !hc.active {
 			continue
 		}
@@ -1177,7 +1171,7 @@ func (s *Server) runClients() error {
 			// TODO(therjak): is this pause stuff really needed?
 			// always pause in single player if in console or menus
 			//if svs.maxClients > 1 || keyDestination == keys.Game {
-			hc.Think(entvars.Get(hc.edictId), s.time, s)
+			hc.Think(s.entvars.Get(hc.edictId), s.time, s)
 			//}
 		}
 	}
@@ -1191,9 +1185,9 @@ func (s *Server) edictPrint(ed int) {
 		return
 	}
 	logger := slog.With(slog.Int("EDICT", ed))
-	for i := 1; i < len(progsdat.FieldDefs); i++ {
-		d := progsdat.FieldDefs[i]
-		name, err := progsdat.String(d.SName)
+	for i := 1; i < len(s.progsdat.FieldDefs); i++ {
+		d := s.progsdat.FieldDefs[i]
+		name, err := s.progsdat.String(d.SName)
 		if err != nil {
 			continue
 		}
@@ -1203,7 +1197,7 @@ func (s *Server) edictPrint(ed int) {
 			continue
 		}
 		// TODO: skip 0 values
-		logger.Info("", slog.String(name, entvars.Sprint(ed, d)))
+		logger.Info("", slog.String(name, s.entvars.Sprint(ed, d)))
 	}
 }
 
@@ -1249,13 +1243,13 @@ func (s *Server) edictCount() {
 			continue
 		}
 		active++
-		if entvars.Get(i).Solid != 0 {
+		if s.entvars.Get(i).Solid != 0 {
 			solid++
 		}
-		if entvars.Get(i).Model != 0 {
+		if s.entvars.Get(i).Model != 0 {
 			models++
 		}
-		if entvars.Get(i).MoveType == progs.MoveTypeStep {
+		if s.entvars.Get(i).MoveType == progs.MoveTypeStep {
 			step++
 		}
 	}

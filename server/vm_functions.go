@@ -111,7 +111,7 @@ func (v *virtualMachine) SaveGameGlobals() *protos.Globals {
 	}.Build()
 }
 
-func (v *virtualMachine) loadGameEntVars(idx int, e *protos.Edict) {
+func (v *virtualMachine) loadGameEntVars(idx int, e *protos.Edict, entvars *progs.EntityVars) {
 	entvars.Clear(idx)
 	// TODO: keyname == "alpha"
 	for _, st := range e.GetStrings() {
@@ -174,7 +174,7 @@ func (v *virtualMachine) loadGameEntVars(idx int, e *protos.Edict) {
 
 }
 
-func (v *virtualMachine) saveEVString(idx int, name string, offset uint16) (*protos.StringDef, bool) {
+func (v *virtualMachine) saveEVString(idx int, name string, offset uint16, entvars *progs.EntityVars) (*protos.StringDef, bool) {
 	val := entvars.RawI(int32(idx), int32(offset))
 	if val == 0 {
 		return nil, false
@@ -186,7 +186,7 @@ func (v *virtualMachine) saveEVString(idx int, name string, offset uint16) (*pro
 	}.Build(), true
 }
 
-func (v *virtualMachine) saveEVFloat(idx int, name string, offset uint16) (*protos.FloatDef, bool) {
+func (v *virtualMachine) saveEVFloat(idx int, name string, offset uint16, entvars *progs.EntityVars) (*protos.FloatDef, bool) {
 	val := entvars.RawF(int32(idx), int32(offset))
 	if val == 0 {
 		return nil, false
@@ -197,7 +197,7 @@ func (v *virtualMachine) saveEVFloat(idx int, name string, offset uint16) (*prot
 	}.Build(), true
 }
 
-func (v *virtualMachine) saveEVEntity(idx int, name string, offset uint16) (*protos.EntityDef, bool) {
+func (v *virtualMachine) saveEVEntity(idx int, name string, offset uint16, entvars *progs.EntityVars) (*protos.EntityDef, bool) {
 	val := entvars.RawI(int32(idx), int32(offset))
 	if val == 0 {
 		return nil, false
@@ -208,7 +208,7 @@ func (v *virtualMachine) saveEVEntity(idx int, name string, offset uint16) (*pro
 	}.Build(), true
 }
 
-func (v *virtualMachine) saveEVVector(idx int, name string, offset uint16) (*protos.VectorDef, bool) {
+func (v *virtualMachine) saveEVVector(idx int, name string, offset uint16, entvars *progs.EntityVars) (*protos.VectorDef, bool) {
 	x := entvars.RawF(int32(idx), int32(offset))
 	y := entvars.RawF(int32(idx), int32(offset+1))
 	z := entvars.RawF(int32(idx), int32(offset+2))
@@ -222,7 +222,7 @@ func (v *virtualMachine) saveEVVector(idx int, name string, offset uint16) (*pro
 	}.Build(), true
 }
 
-func (v *virtualMachine) saveEVField(idx int, name string, offset uint16) (*protos.FieldDef, bool) {
+func (v *virtualMachine) saveEVField(idx int, name string, offset uint16, entvars *progs.EntityVars) (*protos.FieldDef, bool) {
 	s := ""
 	val := entvars.RawI(int32(idx), int32(offset))
 	if val == 0 {
@@ -240,7 +240,7 @@ func (v *virtualMachine) saveEVField(idx int, name string, offset uint16) (*prot
 	}.Build(), true
 }
 
-func (v *virtualMachine) saveEVFunction(idx int, name string, offset uint16) (*protos.FunctionDef, bool) {
+func (v *virtualMachine) saveEVFunction(idx int, name string, offset uint16, entvars *progs.EntityVars) (*protos.FunctionDef, bool) {
 	val := entvars.RawI(int32(idx), int32(offset))
 	if val == 0 {
 		return nil, false
@@ -253,7 +253,7 @@ func (v *virtualMachine) saveEVFunction(idx int, name string, offset uint16) (*p
 	}.Build(), true
 }
 
-func (v *virtualMachine) saveGameEntVars(idx int) *protos.Edict {
+func (v *virtualMachine) saveGameEntVars(idx int, entvars *progs.EntityVars) *protos.Edict {
 	entities := []*protos.EntityDef{}
 	fields := []*protos.FieldDef{}
 	floats := []*protos.FloatDef{}
@@ -271,27 +271,27 @@ func (v *virtualMachine) saveGameEntVars(idx int) *protos.Edict {
 		offset := d.Offset
 		switch t {
 		case progs.EV_String:
-			if s, ok := v.saveEVString(idx, name, offset); ok {
+			if s, ok := v.saveEVString(idx, name, offset, entvars); ok {
 				ostrings = append(ostrings, s)
 			}
 		case progs.EV_Float:
-			if f, ok := v.saveEVFloat(idx, name, offset); ok {
+			if f, ok := v.saveEVFloat(idx, name, offset, entvars); ok {
 				floats = append(floats, f)
 			}
 		case progs.EV_Entity:
-			if e, ok := v.saveEVEntity(idx, name, offset); ok {
+			if e, ok := v.saveEVEntity(idx, name, offset, entvars); ok {
 				entities = append(entities, e)
 			}
 		case progs.EV_Vector:
-			if ve, ok := v.saveEVVector(idx, name, offset); ok {
+			if ve, ok := v.saveEVVector(idx, name, offset, entvars); ok {
 				vectors = append(vectors, ve)
 			}
 		case progs.EV_Field:
-			if f, ok := v.saveEVField(idx, name, offset); ok {
+			if f, ok := v.saveEVField(idx, name, offset, entvars); ok {
 				fields = append(fields, f)
 			}
 		case progs.EV_Function:
-			if f, ok := v.saveEVFunction(idx, name, offset); ok {
+			if f, ok := v.saveEVFunction(idx, name, offset, entvars); ok {
 				functions = append(functions, f)
 			}
 		default:
@@ -351,12 +351,12 @@ func (v *virtualMachine) bprint(s *Server) error {
 func (v *virtualMachine) sprint(s *Server) error {
 	e := int(v.prog.Globals.Parm0[0])
 	st := v.varString(1)
-	if e < 1 || e > svs.maxClients {
+	if e < 1 || e > s.svs.maxClients {
 		slog.Error("tried to sprint to a non-client", slog.Int("client", e))
 		return nil
 	}
 	e--
-	c := sv_clients[e]
+	c := s.clients[e]
 	c.msg.WriteChar(svc.Print)
 	c.msg.WriteString(st)
 	return nil
@@ -366,12 +366,12 @@ func (v *virtualMachine) sprint(s *Server) error {
 func (v *virtualMachine) centerPrint(s *Server) error {
 	e := int(v.prog.Globals.Parm0[0])
 	st := v.varString(1)
-	if e < 1 || e > svs.maxClients {
+	if e < 1 || e > s.svs.maxClients {
 		slog.Error("tried to sprint to a non-client", slog.Int("client", e))
 		return nil
 	}
 	e--
-	c := sv_clients[e]
+	c := s.clients[e]
 	c.msg.WriteChar(svc.CenterPrint)
 	c.msg.WriteString(st)
 	return nil
@@ -387,7 +387,7 @@ teleported.
 */
 func (v *virtualMachine) setOrigin(s *Server) error {
 	e := int(v.prog.Globals.Parm0[0])
-	ev := entvars.Get(e)
+	ev := s.entvars.Get(e)
 	ev.Origin = *v.prog.Globals.Parm1f()
 
 	if err := v.LinkEdict(e, false, s); err != nil {
@@ -410,7 +410,7 @@ func (v *virtualMachine) setSize(s *Server) error {
 	e := int(v.prog.Globals.Parm0[0])
 	min := *v.prog.Globals.Parm1f()
 	max := *v.prog.Globals.Parm2f()
-	setMinMaxSize(entvars.Get(e), min, max)
+	setMinMaxSize(s.entvars.Get(e), min, max)
 	if err := v.LinkEdict(e, false, s); err != nil {
 		return err
 	}
@@ -440,7 +440,7 @@ func (v *virtualMachine) setModel(s *Server) error {
 		return errProgram
 	}
 
-	ev := entvars.Get(e)
+	ev := s.entvars.Get(e)
 	ev.Model = mi
 	ev.ModelIndex = float32(idx)
 
@@ -697,31 +697,23 @@ func (v *virtualMachine) traceline(s *Server) error {
 	return nil
 }
 
-var (
-	checkpvs []byte // to cache results
-)
-
-func init() {
-	checkpvs = make([]byte, bsp.MaxMapLeafs/8)
-}
-
 func (v *virtualMachine) newcheckclient(check int, s *Server) int {
 	// cycle to the next one
 	if check < 1 {
 		check = 1
 	}
-	if check > svs.maxClients {
-		check = svs.maxClients
+	if check > s.svs.maxClients {
+		check = s.svs.maxClients
 	}
 
 	i := check + 1
-	if check == svs.maxClients {
+	if check == s.svs.maxClients {
 		i = 1
 	}
 	ent := 0
 
 	for ; ; i++ {
-		if i == svs.maxClients+1 {
+		if i == s.svs.maxClients+1 {
 			i = 1
 		}
 
@@ -735,7 +727,7 @@ func (v *virtualMachine) newcheckclient(check int, s *Server) int {
 		if s.edicts[ent].Free {
 			continue
 		}
-		ev := entvars.Get(ent)
+		ev := s.entvars.Get(ent)
 		if ev.Health <= 0 {
 			continue
 		}
@@ -747,14 +739,14 @@ func (v *virtualMachine) newcheckclient(check int, s *Server) int {
 		break
 	}
 
-	ev := entvars.Get(ent)
+	ev := s.entvars.Get(ent)
 	// get the PVS for the entity
 	org := vec.Add(ev.Origin, ev.ViewOfs)
 	leaf, _ := s.worldModel.PointInLeaf(org)
 	pvs := s.worldModel.LeafPVS(leaf)
 
 	// we care only about the first (len(s.worldModel.Leafs)+7)/8 bytes
-	copy(checkpvs, pvs)
+	copy(s.checkpvs, pvs)
 	return i
 }
 
@@ -772,14 +764,14 @@ func (v *virtualMachine) checkClient(s *Server) error {
 
 	// return check if it might be visible
 	ent := s.lastCheck
-	if s.edicts[ent].Free || entvars.Get(ent).Health <= 0 {
+	if s.edicts[ent].Free || s.entvars.Get(ent).Health <= 0 {
 		v.prog.Globals.Return[0] = 0
 		return nil
 	}
 
 	// if current entity can't possibly see the check entity, return 0
 	self := int(v.prog.Globals.Self)
-	es := entvars.Get(self)
+	es := s.entvars.Get(self)
 	view := vec.Add(es.Origin, es.ViewOfs)
 	leaf, _ := s.worldModel.PointInLeaf(view)
 	leafNum := -2
@@ -792,7 +784,7 @@ func (v *virtualMachine) checkClient(s *Server) error {
 		slog.Warn("checkclient: Got leafnum -2", slog.Int("len(leafs)", len(s.worldModel.Leafs)))
 	}
 
-	if (leafNum < 0) || (checkpvs[leafNum/8]&(1<<(uint(leafNum)&7)) == 0) {
+	if (leafNum < 0) || (s.checkpvs[leafNum/8]&(1<<(uint(leafNum)&7)) == 0) {
 		v.prog.Globals.Return[0] = 0
 		return nil
 	}
@@ -805,7 +797,7 @@ func (v *virtualMachine) checkClient(s *Server) error {
 // Sends text over to the client's execution buffer
 func (v *virtualMachine) stuffCmd(s *Server) error {
 	entnum := int(v.prog.Globals.Parm0[0])
-	if entnum < 1 || entnum > svs.maxClients {
+	if entnum < 1 || entnum > s.svs.maxClients {
 		slog.Error("Parm 0 not a client")
 		v.abort()
 		return errProgram
@@ -817,7 +809,7 @@ func (v *virtualMachine) stuffCmd(s *Server) error {
 		return errProgram
 	}
 
-	c := sv_clients[entnum-1]
+	c := s.clients[entnum-1]
 	c.msg.WriteByte(svc.StuffText)
 	c.msg.WriteString(str)
 	return nil
@@ -843,7 +835,7 @@ func (v *virtualMachine) cvar(s *Server) error {
 		return errProgram
 	}
 	f := func(n string) float32 {
-		if cv, ok := (*v.commandVars)[n]; ok {
+		if cv, ok := v.commandVars.Get(n); ok {
 			return cv.Value()
 		}
 		return 0
@@ -865,7 +857,7 @@ func (v *virtualMachine) cvarSet(s *Server) error {
 		v.abort()
 		return errProgram
 	}
-	if cv, ok := (*v.commandVars)[name]; ok {
+	if cv, ok := v.commandVars.Get(name); ok {
 		cv.SetByString(val)
 	} else {
 		slog.Warn("Cvar_Set: variable not found", slog.String("name", name))
@@ -883,7 +875,7 @@ func (v *virtualMachine) findRadius(s *Server) error {
 		if s.edicts[ent].Free {
 			continue
 		}
-		ev := entvars.Get(ent)
+		ev := s.entvars.Get(ent)
 		if ev.Solid == SOLID_NOT {
 			continue
 		}
@@ -960,7 +952,7 @@ func (v *virtualMachine) find(s *Server) error {
 		if s.edicts[e].Free {
 			continue
 		}
-		ti := entvars.RawI(e, f)
+		ti := s.entvars.RawI(e, f)
 		t, err := v.prog.String(ti)
 		if err != nil {
 			continue
@@ -1047,7 +1039,7 @@ func (v *virtualMachine) precacheModel(s *Server) error {
 	}
 	s.modelPrecache = append(s.modelPrecache, st)
 
-	m, err := svLoadModel(st)
+	m, err := s.loadModel(st)
 	if err != nil {
 		slog.Error("Model could not be loaded", slog.String("model", st), slog.Any("err", err))
 		return nil
@@ -1056,11 +1048,8 @@ func (v *virtualMachine) precacheModel(s *Server) error {
 	return nil
 }
 
-// create in SpawnServer
-var sv_models map[string]model.Model
-
-func svLoadModel(name string) (model.Model, error) {
-	m, ok := sv_models[name]
+func (s *Server) loadModel(name string) (model.Model, error) {
+	m, ok := s.svModels[name]
 	if ok {
 		return m, nil
 	}
@@ -1069,9 +1058,9 @@ func svLoadModel(name string) (model.Model, error) {
 		return nil, err
 	}
 	for _, m := range mods {
-		sv_models[m.Name()] = m
+		s.svModels[m.Name()] = m
 	}
-	m, ok = sv_models[name]
+	m, ok = s.svModels[name]
 	if ok {
 		return m, nil
 	}
@@ -1102,7 +1091,7 @@ func (v *virtualMachine) walkMove(s *Server) error {
 	ent := int(v.prog.Globals.Self)
 	yaw := v.prog.Globals.Parm0f()[0]
 	dist := v.prog.Globals.Parm1f()[0]
-	ev := entvars.Get(ent)
+	ev := s.entvars.Get(ent)
 
 	if int(ev.Flags)&(FL_ONGROUND|FL_FLY|FL_SWIM) == 0 {
 		(*(v.prog.Globals.Returnf()))[0] = 0
@@ -1136,7 +1125,7 @@ func (v *virtualMachine) walkMove(s *Server) error {
 
 func (v *virtualMachine) dropToFloor(s *Server) error {
 	ent := int(v.prog.Globals.Self)
-	ev := entvars.Get(ent)
+	ev := s.entvars.Get(ent)
 	start := vec.VFromA(ev.Origin)
 	mins := vec.VFromA(ev.Mins)
 	maxs := vec.VFromA(ev.Maxs)
@@ -1175,7 +1164,7 @@ func (v *virtualMachine) lightStyle(s *Server) error {
 		return nil
 	}
 
-	for _, c := range sv_clients {
+	for _, c := range s.clients {
 		if c.active || c.spawned {
 			c.msg.WriteChar(svc.LightStyle)
 			c.msg.WriteChar(style)
@@ -1253,7 +1242,7 @@ func (v *virtualMachine) nextEnt(s *Server) error {
 func (v *virtualMachine) aim(s *Server) error {
 	const DAMAGE_AIM = 2
 	ent := int(v.prog.Globals.Parm0[0])
-	ev := entvars.Get(ent)
+	ev := s.entvars.Get(ent)
 	// variable set but not used
 	// speed := v.prog.RawGlobalsF[progs.OffsetParm1]
 
@@ -1265,7 +1254,7 @@ func (v *virtualMachine) aim(s *Server) error {
 	end := vec.Add(start, vec.Scale(2048, dir))
 	tr := svMove(start, vec.Vec3{}, vec.Vec3{}, end, MOVE_NORMAL, ent, s)
 	if tr.EntPointer {
-		tev := entvars.Get(int(tr.EntNumber))
+		tev := s.entvars.Get(int(tr.EntNumber))
 		if tev.TakeDamage == DAMAGE_AIM &&
 			(!cvars.TeamPlay.Bool() || tev.Team <= 0 || ev.Team != tev.Team) {
 			*v.prog.Globals.Returnf() = v.prog.Globals.VForward
@@ -1279,7 +1268,7 @@ func (v *virtualMachine) aim(s *Server) error {
 	bestent := -1
 
 	for check := 1; check < s.numEdicts; check++ {
-		cev := entvars.Get(check)
+		cev := s.entvars.Get(check)
 		if cev.TakeDamage != DAMAGE_AIM {
 			continue
 		}
@@ -1312,7 +1301,7 @@ func (v *virtualMachine) aim(s *Server) error {
 	}
 
 	if bestent >= 0 {
-		bev := entvars.Get(bestent)
+		bev := s.entvars.Get(bestent)
 		borigin := bev.Origin
 		eorigin := ev.Origin
 		dir := vec.Sub(borigin, eorigin)
@@ -1331,7 +1320,7 @@ func (v *virtualMachine) aim(s *Server) error {
 // This was a major timewaster in progs
 func (v *virtualMachine) changeYaw(s *Server) error {
 	ent := int(v.prog.Globals.Self)
-	changeYaw(ent)
+	s.changeYaw(ent)
 	return nil
 }
 
@@ -1342,14 +1331,14 @@ const (
 	MSG_INIT             // write to the init string
 )
 
-func (v *virtualMachine) writeClient() (*SVClient, error) {
+func (v *virtualMachine) writeClient(s *Server) (*SVClient, error) {
 	entnum := int(v.prog.Globals.MsgEntity)
-	if entnum < 1 || entnum > svs.maxClients {
+	if entnum < 1 || entnum > s.svs.maxClients {
 		slog.Error("WriteDest: not a client")
 		v.abort()
 		return nil, errProgram
 	}
-	return sv_clients[entnum-1], nil
+	return s.clients[entnum-1], nil
 }
 
 func (v *virtualMachine) writeByte(s *Server) error {
@@ -1357,7 +1346,7 @@ func (v *virtualMachine) writeByte(s *Server) error {
 	msg := v.prog.RawGlobalsF[progs.OffsetParm1]
 	switch dest {
 	case MSG_ONE:
-		if c, err := v.writeClient(); err != nil {
+		if c, err := v.writeClient(s); err != nil {
 			return err
 		} else {
 			c.msg.WriteByte(int(msg))
@@ -1381,7 +1370,7 @@ func (v *virtualMachine) writeChar(s *Server) error {
 	msg := v.prog.RawGlobalsF[progs.OffsetParm1]
 	switch dest {
 	case MSG_ONE:
-		if c, err := v.writeClient(); err != nil {
+		if c, err := v.writeClient(s); err != nil {
 			return err
 		} else {
 			c.msg.WriteChar(int(msg))
@@ -1405,7 +1394,7 @@ func (v *virtualMachine) writeShort(s *Server) error {
 	msg := v.prog.RawGlobalsF[progs.OffsetParm1]
 	switch dest {
 	case MSG_ONE:
-		if c, err := v.writeClient(); err != nil {
+		if c, err := v.writeClient(s); err != nil {
 			return err
 		} else {
 			c.msg.WriteShort(int(msg))
@@ -1429,7 +1418,7 @@ func (v *virtualMachine) writeLong(s *Server) error {
 	msg := v.prog.RawGlobalsF[progs.OffsetParm1]
 	switch dest {
 	case MSG_ONE:
-		if c, err := v.writeClient(); err != nil {
+		if c, err := v.writeClient(s); err != nil {
 			return err
 		} else {
 			c.msg.WriteLong(int(msg))
@@ -1453,7 +1442,7 @@ func (v *virtualMachine) writeAngle(s *Server) error {
 	msg := v.prog.RawGlobalsF[progs.OffsetParm1]
 	switch dest {
 	case MSG_ONE:
-		if c, err := v.writeClient(); err != nil {
+		if c, err := v.writeClient(s); err != nil {
 			return err
 		} else {
 			c.msg.WriteAngle(msg, s.protocolFlags)
@@ -1477,7 +1466,7 @@ func (v *virtualMachine) writeCoord(s *Server) error {
 	msg := v.prog.RawGlobalsF[progs.OffsetParm1]
 	switch dest {
 	case MSG_ONE:
-		if c, err := v.writeClient(); err != nil {
+		if c, err := v.writeClient(s); err != nil {
 			return err
 		} else {
 			c.msg.WriteCoord(msg, s.protocolFlags)
@@ -1507,7 +1496,7 @@ func (v *virtualMachine) writeString(s *Server) error {
 	}
 	switch dest {
 	case MSG_ONE:
-		if c, err := v.writeClient(); err != nil {
+		if c, err := v.writeClient(s); err != nil {
 			return err
 		} else {
 			c.msg.WriteString(msg)
@@ -1531,7 +1520,7 @@ func (v *virtualMachine) writeEntity(s *Server) error {
 	msg := v.prog.RawGlobalsF[progs.OffsetParm1]
 	switch dest {
 	case MSG_ONE:
-		if c, err := v.writeClient(); err != nil {
+		if c, err := v.writeClient(s); err != nil {
 			return err
 		} else {
 			c.msg.WriteShort(int(msg))
@@ -1561,7 +1550,7 @@ func (v *virtualMachine) makeStatic(s *Server) error {
 		v.edictFree(ent, s)
 		return nil
 	}
-	ev := entvars.Get(ent)
+	ev := s.entvars.Get(ent)
 
 	m, err := v.prog.String(ev.Model)
 	if err != nil {
@@ -1626,14 +1615,14 @@ func (v *virtualMachine) makeStatic(s *Server) error {
 
 func (v *virtualMachine) setSpawnParms(s *Server) error {
 	i := int(v.prog.Globals.Parm0[0])
-	if i < 1 || i > svs.maxClients {
+	if i < 1 || i > s.svs.maxClients {
 		slog.Error("Entity is not a client")
 		v.abort()
 		return errProgram
 	}
 
 	// copy spawn parms out of the client_t
-	client := sv_clients[i-1]
+	client := s.clients[i-1]
 
 	for i := range NUM_SPAWN_PARMS {
 		v.prog.Globals.Parm[i] = client.spawnParams[i]

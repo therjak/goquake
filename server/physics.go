@@ -32,7 +32,7 @@ flying/floating monsters are SOLID_SLIDEBOX and MOVETYPE_FLY
 solid_edge items only clip against bsp models.
 */
 func (s *Server) pushMove(pusher int, movetime float32) error {
-	pev := entvars.Get(pusher)
+	pev := s.entvars.Get(pusher)
 	if pev.Velocity == [3]float32{} {
 		pev.LTime += movetime
 		return nil
@@ -61,7 +61,7 @@ func (s *Server) pushMove(pusher int, movetime float32) error {
 		if s.edicts[c].Free {
 			continue
 		}
-		cev := entvars.Get(c)
+		cev := s.entvars.Get(c)
 		switch cev.MoveType {
 		case progs.MoveTypePush, progs.MoveTypeNone, progs.MoveTypeNoClip:
 			continue
@@ -126,8 +126,8 @@ func (s *Server) pushMove(pusher int, movetime float32) error {
 			// if the pusher has a "blocked" function, call it
 			// otherwise, just stay in place until the obstacle is gone
 			if pev.Blocked != 0 {
-				progsdat.Globals.Self = int32(pusher)
-				progsdat.Globals.Other = int32(c)
+				s.progsdat.Globals.Self = int32(pusher)
+				s.progsdat.Globals.Other = int32(c)
 				if err := s.vm.ExecuteProgram(pev.Blocked, s); err != nil {
 					return err
 				}
@@ -135,7 +135,7 @@ func (s *Server) pushMove(pusher int, movetime float32) error {
 
 			// move back any entities we already moved
 			for _, m := range movedEnts {
-				entvars.Get(m.ent).Origin = m.origin
+				s.entvars.Get(m.ent).Origin = m.origin
 				if err := s.vm.LinkEdict(m.ent, false, s); err != nil {
 					return err
 				}
@@ -147,15 +147,15 @@ func (s *Server) pushMove(pusher int, movetime float32) error {
 }
 
 func (s *Server) addGravity(ent int) {
-	val, err := entvars.FieldValue(ent, "gravity")
+	val, err := s.entvars.FieldValue(ent, "gravity")
 	if err != nil || val == 0 {
 		val = 1.0
 	}
-	entvars.Get(ent).Velocity[2] -= val * cvars.ServerGravity.Value() * float32(s.gametime.FrameTime())
+	s.entvars.Get(ent).Velocity[2] -= val * cvars.ServerGravity.Value() * float32(s.gametime.FrameTime())
 }
 
 func (s *Server) pusher(ent int, time float32) error {
-	ev := entvars.Get(ent)
+	ev := s.entvars.Get(ent)
 	oldltime := float64(ev.LTime)
 	thinktime := float64(ev.NextThink)
 
@@ -179,9 +179,9 @@ func (s *Server) pusher(ent int, time float32) error {
 
 	if thinktime > oldltime && thinktime <= float64(ev.LTime) {
 		ev.NextThink = 0
-		progsdat.Globals.Time = time
-		progsdat.Globals.Self = int32(ent)
-		progsdat.Globals.Other = 0
+		s.progsdat.Globals.Time = time
+		s.progsdat.Globals.Self = int32(ent)
+		s.progsdat.Globals.Other = 0
 		if err := s.vm.ExecuteProgram(ev.Think, s); err != nil {
 			return err
 		}
@@ -196,7 +196,7 @@ func (s *Server) pusher(ent int, time float32) error {
 //
 // This is a hack, but in the interest of good gameplay...
 func (s *Server) tryUnstick(ent int, oldvel vec.Vec3) (int, error) {
-	ev := entvars.Get(ent)
+	ev := s.entvars.Get(ent)
 	oldorg := ev.Origin
 
 	for _, dir := range []vec.Vec3{
@@ -237,7 +237,7 @@ func (s *Server) tryUnstick(ent int, oldvel vec.Vec3) (int, error) {
 func (s *Server) wallFriction(ent int, planeNormal vec.Vec3) {
 	const deg = math32.Pi * 2 / 360
 
-	ev := entvars.Get(ent)
+	ev := s.entvars.Get(ent)
 	sp, cp := math32.Sincos(ev.VAngle[0] * deg) // PITCH
 	sy, cy := math32.Sincos(ev.VAngle[1] * deg) // YAW
 	forward := vec.Vec3{cp * cy, cp * sy, -sp}
@@ -260,7 +260,7 @@ func (s *Server) wallFriction(ent int, planeNormal vec.Vec3) {
 // Only used by players
 func (s *Server) walkMove(ent int) error {
 	const STEPSIZE = 18
-	ev := entvars.Get(ent)
+	ev := s.entvars.Get(ent)
 
 	// do a regular slide move unless it looks like you ran into a step
 	oldOnGround := int(ev.Flags)&FL_ONGROUND != 0
@@ -381,7 +381,7 @@ func (s *Server) noClip(ent int) error {
 	}
 	time := float32(s.gametime.FrameTime())
 
-	ev := entvars.Get(ent)
+	ev := s.entvars.Get(ent)
 	av := vec.Vec3(ev.AVelocity)
 	av = vec.Scale(time, av)
 	angles := ev.Angles
@@ -398,7 +398,7 @@ func (s *Server) noClip(ent int) error {
 }
 
 func (s *Server) checkWaterTransition(ent int) error {
-	ev := entvars.Get(ent)
+	ev := s.entvars.Get(ent)
 
 	cont := pointContents(ev.Origin, s.worldModel)
 
@@ -440,11 +440,11 @@ func (s *Server) toss(ent int) error {
 		return nil
 	}
 
-	ev := entvars.Get(ent)
+	ev := s.entvars.Get(ent)
 	if int(ev.Flags)&FL_ONGROUND != 0 {
 		return nil
 	}
-	CheckVelocity(ev)
+	s.CheckVelocity(ev)
 
 	if ev.MoveType != progs.MoveTypeFly &&
 		ev.MoveType != progs.MoveTypeFlyMissile {
@@ -503,7 +503,7 @@ func (s *Server) toss(ent int) error {
 // This is also used for objects that have become still on the ground, but
 // will fall if the floor is pulled out from under them.
 func (s *Server) step(ent int) error {
-	ev := entvars.Get(ent)
+	ev := s.entvars.Get(ent)
 
 	// freefall if not onground
 	if int(ev.Flags)&(FL_ONGROUND|FL_FLY|FL_SWIM) == 0 {
@@ -511,7 +511,7 @@ func (s *Server) step(ent int) error {
 
 		time := float32(s.gametime.FrameTime())
 		s.addGravity(ent)
-		CheckVelocity(ev)
+		s.CheckVelocity(ev)
 		if _, err := s.flyMove(ent, time, nil); err != nil {
 			return err
 		}
@@ -544,7 +544,7 @@ func (s *Server) step(ent int) error {
 // This is a big hack to try and fix the rare case of getting stuck in the world
 // clipping hull.
 func (s *Server) checkStuck(ent int) error {
-	ev := entvars.Get(ent)
+	ev := s.entvars.Get(ent)
 	if !testEntityPosition(ent, s) {
 		ev.OldOrigin = ev.Origin
 		return nil
@@ -595,7 +595,7 @@ func (s *Server) flyMove(ent int, time float32, steptrace *bsp.Trace) (int, erro
 	numbumps := 4
 
 	blocked := 0
-	ev := entvars.Get(ent)
+	ev := s.entvars.Get(ent)
 	original_velocity := ev.Velocity
 	primal_velocity := ev.Velocity
 	numplanes := 0
@@ -639,7 +639,7 @@ func (s *Server) flyMove(ent int, time float32, steptrace *bsp.Trace) (int, erro
 		}
 		if t.Plane.Normal[2] > 0.7 {
 			blocked |= 1 // floor
-			if entvars.Get(t.EntNumber).Solid == SOLID_BSP {
+			if s.entvars.Get(t.EntNumber).Solid == SOLID_BSP {
 				ev.Flags = float32(int(ev.Flags) | FL_ONGROUND)
 				ev.GroundEntity = int32(t.EntNumber)
 			}
@@ -711,7 +711,7 @@ func (s *Server) flyMove(ent int, time float32, steptrace *bsp.Trace) (int, erro
 }
 
 func (s *Server) checkWater(ent int) bool {
-	ev := entvars.Get(ent)
+	ev := s.entvars.Get(ent)
 	point := vec.Vec3{
 		ev.Origin[0],
 		ev.Origin[1],
@@ -775,19 +775,19 @@ func clipVelocity(in, normal vec.Vec3, overbounce float32) (int, vec.Vec3) {
 
 // Player character actions
 func (s *Server) playerActions(ent, num int, time float32) error {
-	if !sv_clients[num-1].active {
+	if !s.clients[num-1].active {
 		// unconnected slot
 		return nil
 	}
 
-	progsdat.Globals.Time = time
-	progsdat.Globals.Self = int32(ent)
-	if err := s.vm.ExecuteProgram(progsdat.Globals.PlayerPreThink, s); err != nil {
+	s.progsdat.Globals.Time = time
+	s.progsdat.Globals.Self = int32(ent)
+	if err := s.vm.ExecuteProgram(s.progsdat.Globals.PlayerPreThink, s); err != nil {
 		return err
 	}
 
-	ev := entvars.Get(ent)
-	CheckVelocity(ev)
+	ev := s.entvars.Get(ent)
+	s.CheckVelocity(ev)
 
 	switch int(ev.MoveType) {
 	case progs.MoveTypeNone:
@@ -848,17 +848,17 @@ func (s *Server) playerActions(ent, num int, time float32) error {
 		return err
 	}
 
-	progsdat.Globals.Time = time
-	progsdat.Globals.Self = int32(ent)
-	return s.vm.ExecuteProgram(progsdat.Globals.PlayerPostThink, s)
+	s.progsdat.Globals.Time = time
+	s.progsdat.Globals.Self = int32(ent)
+	return s.vm.ExecuteProgram(s.progsdat.Globals.PlayerPostThink, s)
 }
 
 func (s *Server) runPhysics() error {
 	// let the progs know that a new frame has started
-	progsdat.Globals.Time = s.time
-	progsdat.Globals.Self = 0
-	progsdat.Globals.Other = 0
-	if err := s.vm.ExecuteProgram(progsdat.Globals.PlayerPostThink, s); err != nil {
+	s.progsdat.Globals.Time = s.time
+	s.progsdat.Globals.Self = 0
+	s.progsdat.Globals.Other = 0
+	if err := s.vm.ExecuteProgram(s.progsdat.Globals.PlayerPostThink, s); err != nil {
 		return err
 	}
 
@@ -866,7 +866,7 @@ func (s *Server) runPhysics() error {
 	entityCap := func() int {
 		if freezeNonClients {
 			// Only run physics on clients and the world
-			return svs.maxClients + 1
+			return s.svs.maxClients + 1
 		}
 		return s.numEdicts
 	}()
@@ -875,18 +875,18 @@ func (s *Server) runPhysics() error {
 		if s.edicts[i].Free {
 			continue
 		}
-		if progsdat.Globals.ForceRetouch != 0 {
+		if s.progsdat.Globals.ForceRetouch != 0 {
 			// force retouch even for stationary
 			if err := s.vm.LinkEdict(i, true, s); err != nil {
 				return err
 			}
 		}
-		if i > 0 && i <= svs.maxClients {
+		if i > 0 && i <= s.svs.maxClients {
 			if err := s.playerActions(i, i, s.time); err != nil {
 				return err
 			}
 		} else {
-			mt := entvars.Get(i).MoveType
+			mt := s.entvars.Get(i).MoveType
 			switch mt {
 			case progs.MoveTypePush:
 				if err := s.pusher(i, s.time); err != nil {
@@ -919,8 +919,8 @@ func (s *Server) runPhysics() error {
 		}
 	}
 
-	if progsdat.Globals.ForceRetouch != 0 {
-		progsdat.Globals.ForceRetouch--
+	if s.progsdat.Globals.ForceRetouch != 0 {
+		s.progsdat.Globals.ForceRetouch--
 	}
 
 	if !freezeNonClients {

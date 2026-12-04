@@ -7,6 +7,8 @@ import (
 	"log"
 	"log/slog"
 	"runtime/debug"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"goquake/bsp"
@@ -23,6 +25,7 @@ import (
 	svc "goquake/protocol/server"
 	"goquake/protos"
 	"goquake/rand"
+	"goquake/ring"
 
 	"github.com/chewxy/math32"
 	"google.golang.org/protobuf/proto"
@@ -111,32 +114,45 @@ type Server struct {
 
 	protocolFlags uint32
 
-	// active is used by the client to check if the server is local
-	// needs to be changed to a client state which gets the state change by channel
-	active   bool
+	// Folded package-level state (owned exclusively by the server goroutine once Start() is called)
+	svs          ServerStatic
+	clients      []*SVClient
+	hostClient   int
+	progsdat     *progs.LoadedProg
+	entvars      *progs.EntityVars
+	msgBuf       net.Message
+	msgBufMaxLen int
+	svModels     map[string]model.Model
+	checkpvs     []byte
+	edictToRing  map[int]*ring.Ring[int]
+	area         *areaNode
+	boxHull      bsp.Hull
+
+	// Goroutine lifecycle and cross-goroutine snapshots
+	cmdChan         chan func()
+	errChan         chan error
+	done            chan struct{}
+	running         atomic.Bool
+	active          atomic.Bool
+	activeClients   atomic.Int32
+	maxClients      atomic.Int32
+	maxClientsLimit atomic.Int32
+	mapMu           sync.RWMutex
+
 	paused   bool
 	loadGame bool
 
 	state ServerState // some actions are only valid during load
-
 }
-
-var (
-	svs         = ServerStatic{}
-	host_client int
-	progsdat    *progs.LoadedProg
-)
-
-var (
-	msgBuf       = net.Message{}
-	msgBufMaxLen = 0
-)
 
 func NewServer(cv *cvar.Cvars) *Server {
 	s := &Server{
-		models: make([]model.Model, 1),
-		vm:     NewVirtualMachine(cv),
-		rand:   rand.New(0),
+		models:   make([]model.Model, 1),
+		vm:       NewVirtualMachine(cv),
+		rand:     rand.New(0),
+		checkpvs: make([]byte, bsp.MaxMapLeafs/8),
+		cmdChan:  make(chan func(), 32),
+		errChan:  make(chan error, 4),
 	}
 	cvars.ServerGravity.SetCallback(s.notifyCallback)
 	cvars.ServerFriction.SetCallback(s.notifyCallback)
@@ -148,38 +164,89 @@ func NewServer(cv *cvar.Cvars) *Server {
 	return s
 }
 
-func (s *Server) Map() string {
-	return s.name
+func (s *Server) do(fn func() error) error {
+	if !s.running.Load() {
+		return fn()
+	}
+	res := make(chan error, 1)
+	select {
+	case s.cmdChan <- func() { res <- fn() }:
+	case <-s.done:
+		return nil
+	}
+	select {
+	case err := <-res:
+		return err
+	case <-s.done:
+		return nil
+	}
 }
 
-func (s *Server) MaxClients() int {
-	return svs.maxClients
+func (s *Server) post(fn func()) {
+	if !s.running.Load() {
+		fn()
+		return
+	}
+	select {
+	case s.cmdChan <- fn:
+	case <-s.done:
+	}
 }
 
-func (s *Server) MaxClientsLimit() int {
-	return svs.maxClientsLimit
-}
-
-func (s *Server) SetMaxClients(m int) {
-	svs.maxClients = m
-}
-
-func (s *Server) ActiveClients() int {
+func (s *Server) updateActiveClients() {
 	c := 0
-	for i := 0; i < svs.maxClients; i++ {
-		if sv_clients[i].active {
+	for i := 0; i < s.svs.maxClients && i < len(s.clients); i++ {
+		if s.clients[i].active {
 			c++
 		}
 	}
-	return c
+	s.activeClients.Store(int32(c))
+}
+
+func (s *Server) Map() string {
+	s.mapMu.RLock()
+	defer s.mapMu.RUnlock()
+	return s.name
+}
+
+func (s *Server) setMapName(name string) {
+	s.mapMu.Lock()
+	s.name = name
+	s.mapMu.Unlock()
+}
+
+func (s *Server) MaxClients() int {
+	return int(s.maxClients.Load())
+}
+
+func (s *Server) MaxClientsLimit() int {
+	return int(s.maxClientsLimit.Load())
+}
+
+func (s *Server) SetMaxClients(m int) {
+	_ = s.do(func() error {
+		s.svs.maxClients = m
+		s.maxClients.Store(int32(m))
+		return nil
+	})
+}
+
+func (s *Server) ActiveClients() int {
+	return int(s.activeClients.Load())
 }
 
 func (s *Server) ResetServerFlags() {
-	svs.serverFlags = 0
+	_ = s.do(func() error {
+		s.svs.serverFlags = 0
+		return nil
+	})
 }
 
 func (s *Server) Listen() {
-	net.Listen(svs.maxClients)
+	_ = s.do(func() error {
+		net.Listen(s.svs.maxClients)
+		return nil
+	})
 }
 
 func (s *Server) Listening() bool {
@@ -187,7 +254,10 @@ func (s *Server) Listening() bool {
 }
 
 func (s *Server) StopListen() {
-	net.StopListen()
+	_ = s.do(func() error {
+		net.StopListen()
+		return nil
+	})
 }
 
 func (s *Server) NewSeed(seed uint32) {
@@ -198,7 +268,14 @@ func (s *Server) notifyCallback(cv *cvar.Cvar) {
 	if !s.Active() {
 		return
 	}
-	s.BroadcastPrintf("\"%s\" changed to \"%s\"\n", cv.Name(), cv.String())
+	name := cv.Name()
+	val := cv.String()
+	s.post(func() {
+		if !s.active.Load() {
+			return
+		}
+		s.BroadcastPrintf("\"%s\" changed to \"%s\"\n", name, val)
+	})
 }
 
 func (s *Server) UpdateTime(u gametime.Update) bool {
@@ -209,7 +286,7 @@ func (s *Server) Active() bool {
 	if s == nil {
 		return false
 	}
-	return s.active
+	return s.active.Load()
 }
 
 func (s *Server) StartParticle(org, dir vec.Vec3, color, count int) {
@@ -226,7 +303,7 @@ func (s *Server) StartParticle(org, dir vec.Vec3, color, count int) {
 }
 
 func (s *Server) SendDatagram(sc *SVClient) (bool, error) {
-	b := msgBuf.Bytes()
+	b := s.msgBuf.Bytes()
 	// If there is space add the server datagram
 	if len(b)+s.datagram.Len() < protocol.MaxDatagram {
 		b = append(b, s.datagram.Bytes()...)
@@ -242,7 +319,7 @@ func (s *Server) SendDatagram(sc *SVClient) (bool, error) {
 
 func (s *Server) SendReliableDatagram() {
 	b := s.reliableDatagram.Bytes()
-	for _, cl := range sv_clients {
+	for _, cl := range s.clients {
 		if cl.active {
 			cl.msg.WriteBytes(b)
 		}
@@ -251,7 +328,7 @@ func (s *Server) SendReliableDatagram() {
 }
 
 func (s *Server) sendReconnect() {
-	SendReconnectToAll()
+	s.sendReconnectToAll()
 }
 
 /*
@@ -288,7 +365,7 @@ func (s *Server) StartSound(entity, channel, volume int, sample string, attenuat
 }
 
 func (s *Server) sendStartSound(entity, channel, volume, soundnum int, attenuation float32) {
-	ev := entvars.Get(entity)
+	ev := s.entvars.Get(entity)
 	snd := protos.Sound_builder{
 		Entity:   int32(entity),
 		SoundNum: int32(soundnum),
@@ -310,18 +387,18 @@ func (s *Server) sendStartSound(entity, channel, volume, soundnum int, attenuati
 
 func (s *Server) CleanupEntvarEffects() {
 	for i := 1; i < s.numEdicts; i++ {
-		ev := entvars.Get(i)
+		ev := s.entvars.Get(i)
 		eff := int(ev.Effects)
 		ev.Effects = float32(eff &^ svc.EffectMuzzleFlash)
 	}
 }
 
 func (s *Server) WriteClientdataToMessage(player int) {
-	e := entvars.Get(player)
+	e := s.entvars.Get(player)
 	alpha := s.edicts[player].Alpha
 	flags := s.protocolFlags
 	if e.DmgTake != 0 || e.DmgSave != 0 {
-		other := entvars.Get(int(e.DmgInflictor))
+		other := s.entvars.Get(int(e.DmgInflictor))
 		p := protos.Coord_builder{
 			X: other.Origin[0] + 0.5*(other.Mins[0]+other.Maxs[0]),
 			Y: other.Origin[1] + 0.5*(other.Mins[1]+other.Maxs[1]),
@@ -332,7 +409,7 @@ func (s *Server) WriteClientdataToMessage(player int) {
 			Blood:    int32(e.DmgTake),
 			Position: p,
 		}.Build()
-		svc.WriteDamage(dmg, s.protocol, flags, &msgBuf)
+		svc.WriteDamage(dmg, s.protocol, flags, &s.msgBuf)
 		e.DmgTake = 0
 		e.DmgSave = 0
 	}
@@ -347,7 +424,7 @@ func (s *Server) WriteClientdataToMessage(player int) {
 			Y: e.Angles[1],
 			Z: e.Angles[2],
 		}.Build()
-		svc.WriteSetAngle(a, s.protocol, flags, &msgBuf)
+		svc.WriteSetAngle(a, s.protocol, flags, &s.msgBuf)
 		e.FixAngle = 0
 	}
 
@@ -367,7 +444,7 @@ func (s *Server) WriteClientdataToMessage(player int) {
 							return e.Items | v.float << 23
 						}
 		*/
-		return int(e.Items) | int(progsdat.Globals.ServerFlags)<<28
+		return int(e.Items) | int(s.progsdat.Globals.ServerFlags)<<28
 	}()
 	clientData.SetItems(uint32(items))
 	if (int(e.Flags) & progs.FlagOnGround) != 0 {
@@ -378,7 +455,7 @@ func (s *Server) WriteClientdataToMessage(player int) {
 	}
 
 	wmi := 0
-	wms, err := progsdat.String(e.WeaponModel)
+	wms, err := s.progsdat.String(e.WeaponModel)
 	if err == nil {
 		wmi = s.ModelIndex(wms)
 	}
@@ -412,13 +489,13 @@ func (s *Server) WriteClientdataToMessage(player int) {
 	}
 	clientData.SetWeaponAlpha(int32(alpha))
 
-	svc.WriteClientData(clientData, s.protocol, flags, &msgBuf)
+	svc.WriteClientData(clientData, s.protocol, flags, &s.msgBuf)
 }
 
 // Initializes a client_t for a new net connection.  This will only be called
 // once for a player each game, not once for each level change.
 func (s *Server) connectClient(n int) error {
-	old := sv_clients[n]
+	old := s.clients[n]
 	newC := &SVClient{
 		netConnection: old.netConnection,
 		admin:         old.admin, // admin is a property of the connection
@@ -431,23 +508,23 @@ func (s *Server) connectClient(n int) error {
 	if s.loadGame {
 		newC.spawnParams = old.spawnParams
 	} else {
-		if err := s.vm.ExecuteProgram(progsdat.Globals.SetNewParms, s); err != nil {
+		if err := s.vm.ExecuteProgram(s.progsdat.Globals.SetNewParms, s); err != nil {
 			return err
 		}
-		newC.spawnParams = progsdat.Globals.Parm
+		newC.spawnParams = s.progsdat.Globals.Parm
 	}
-	sv_clients[n] = newC
+	s.clients[n] = newC
 	s.SendServerinfo(newC)
 	return nil
 }
 
 func (s *Server) SendClientDatagram(sc *SVClient) (bool, error) {
-	msgBuf.ClearMessage()
-	msgBufMaxLen = protocol.MaxDatagram
+	s.msgBuf.ClearMessage()
+	s.msgBufMaxLen = protocol.MaxDatagram
 	if sc.Address() != net.LocalAddress {
-		msgBufMaxLen = net.DATAGRAM_MTU
+		s.msgBufMaxLen = net.DATAGRAM_MTU
 	}
-	svc.WriteTime(s.time, s.protocol, s.protocolFlags, &msgBuf)
+	svc.WriteTime(s.time, s.protocol, s.protocolFlags, &s.msgBuf)
 
 	s.WriteClientdataToMessage(sc.edictId)
 
@@ -458,8 +535,8 @@ func (s *Server) SendClientDatagram(sc *SVClient) (bool, error) {
 
 func (s *Server) UpdateToReliableMessages() {
 	b := s.reliableDatagram.Bytes()
-	for _, sc := range sv_clients {
-		newFrags := entvars.Get(sc.edictId).Frags
+	for _, sc := range s.clients {
+		newFrags := s.entvars.Get(sc.edictId).Frags
 		if sc.active {
 			// Does it actually matter to compare as float32?
 			// These subtle C things...
@@ -478,45 +555,45 @@ func (s *Server) UpdateToReliableMessages() {
 }
 
 func (s *Server) impact(e1, e2 int) error {
-	oldSelf := progsdat.Globals.Self
-	oldOther := progsdat.Globals.Other
+	oldSelf := s.progsdat.Globals.Self
+	oldOther := s.progsdat.Globals.Other
 
-	progsdat.Globals.Time = s.time
+	s.progsdat.Globals.Time = s.time
 
-	ent1 := entvars.Get(e1)
-	ent2 := entvars.Get(e2)
+	ent1 := s.entvars.Get(e1)
+	ent2 := s.entvars.Get(e2)
 	if ent1.Touch != 0 && ent1.Solid != SOLID_NOT {
-		progsdat.Globals.Self = int32(e1)
-		progsdat.Globals.Other = int32(e2)
+		s.progsdat.Globals.Self = int32(e1)
+		s.progsdat.Globals.Other = int32(e2)
 		if err := s.vm.ExecuteProgram(ent1.Touch, s); err != nil {
 			return err
 		}
 	}
 
 	if ent2.Touch != 0 && ent2.Solid != SOLID_NOT {
-		progsdat.Globals.Self = int32(e2)
-		progsdat.Globals.Other = int32(e1)
+		s.progsdat.Globals.Self = int32(e2)
+		s.progsdat.Globals.Other = int32(e1)
 		if err := s.vm.ExecuteProgram(ent2.Touch, s); err != nil {
 			return err
 		}
 	}
 
-	progsdat.Globals.Self = oldSelf
-	progsdat.Globals.Other = oldOther
+	s.progsdat.Globals.Self = oldSelf
+	s.progsdat.Globals.Other = oldOther
 	return nil
 }
 
-func CheckVelocity(ent *progs.EntVars) {
+func (s *Server) CheckVelocity(ent *progs.EntVars) {
 	maxVelocity := cvars.ServerMaxVelocity.Value()
 	for i := range 3 {
 		if ent.Velocity[i] != ent.Velocity[i] {
-			s, _ := progsdat.String(ent.ClassName)
-			slog.Warn("Got a NaN velocity", slog.String("class", s))
+			cn, _ := s.progsdat.String(ent.ClassName)
+			slog.Warn("Got a NaN velocity", slog.String("class", cn))
 			ent.Velocity[i] = 0
 		}
 		if ent.Origin[i] != ent.Origin[i] {
-			s, _ := progsdat.String(ent.ClassName)
-			slog.Warn("Got a NaN origin", slog.String("class", s))
+			cn, _ := s.progsdat.String(ent.ClassName)
+			slog.Warn("Got a NaN origin", slog.String("class", cn))
 			ent.Origin[i] = 0
 		}
 		if ent.Velocity[i] > maxVelocity {
@@ -533,8 +610,8 @@ func (s *Server) CreateBaseline() {
 		if e.Free {
 			continue
 		}
-		sev := entvars.Get(entnum)
-		if entnum > svs.maxClients && sev.ModelIndex == 0 {
+		sev := s.entvars.Get(entnum)
+		if entnum > s.svs.maxClients && sev.ModelIndex == 0 {
 			continue
 		}
 
@@ -543,13 +620,13 @@ func (s *Server) CreateBaseline() {
 
 		e.Baseline.Frame = uint16(sev.Frame)
 		e.Baseline.Skin = byte(sev.Skin)
-		if entnum > 0 && entnum <= svs.maxClients {
+		if entnum > 0 && entnum <= s.svs.maxClients {
 			e.Baseline.ColorMap = byte(entnum)
 			e.Baseline.ModelIndex = uint16(s.ModelIndex("progs/player.mdl"))
 			e.Baseline.Alpha = svc.EntityAlphaDefault
 		} else {
 			e.Baseline.ColorMap = 0
-			str, err := progsdat.String(sev.Model)
+			str, err := s.progsdat.String(sev.Model)
 			if err != nil {
 				log.Printf("Error in CreateBaseline: %v", err)
 			}
@@ -623,7 +700,7 @@ func (s *Server) SendClientMessages() error {
 	s.UpdateToReliableMessages()
 
 	// build individual updates
-	for _, c := range sv_clients {
+	for _, c := range s.clients {
 		if !c.active {
 			continue
 		}
@@ -689,7 +766,7 @@ func (s *Server) SendClientMessages() error {
 // in a frame.  Not used for pushmove objects, because they must be exact.
 // Returns false if the entity removed itself.
 func (s *Server) runThink(e int) (bool, error) {
-	thinktime := entvars.Get(e).NextThink
+	thinktime := s.entvars.Get(e).NextThink
 	if thinktime <= 0 || thinktime > s.time+float32(s.gametime.FrameTime()) {
 		return true, nil
 	}
@@ -701,13 +778,13 @@ func (s *Server) runThink(e int) (bool, error) {
 		thinktime = s.time
 	}
 
-	oldframe := entvars.Get(e).Frame
+	oldframe := s.entvars.Get(e).Frame
 
-	ev := entvars.Get(e)
+	ev := s.entvars.Get(e)
 	ev.NextThink = 0
-	progsdat.Globals.Time = thinktime
-	progsdat.Globals.Self = int32(e)
-	progsdat.Globals.Other = 0
+	s.progsdat.Globals.Time = thinktime
+	s.progsdat.Globals.Self = int32(e)
+	s.progsdat.Globals.Other = 0
 	if err := s.vm.ExecuteProgram(ev.Think, s); err != nil {
 		return false, err
 	}
@@ -730,7 +807,7 @@ func (s *Server) runThink(e int) (bool, error) {
 
 // Does not change the entities velocity at all
 func (s *Server) pushEntity(e int, push vec.Vec3) (bsp.Trace, error) {
-	ev := entvars.Get(e)
+	ev := s.entvars.Get(e)
 	origin := ev.Origin
 	mins := ev.Mins
 	maxs := ev.Maxs
@@ -765,7 +842,7 @@ func (s *Server) pushEntity(e int, push vec.Vec3) (bsp.Trace, error) {
 func (s *Server) setIdealPitch(player int) {
 	const MAX_FORWARD = 6
 	z := [MAX_FORWARD]float32{}
-	ev := entvars.Get(player)
+	ev := s.entvars.Get(player)
 	if int(ev.Flags)&FL_ONGROUND == 0 {
 		return
 	}
@@ -834,14 +911,14 @@ func (s *Server) WriteEntitiesToClient(clent int) {
 	// TODO: this looks like the worst case for any branch prediction
 	// probably worth to get a better implementation
 
-	cev := entvars.Get(clent)
+	cev := s.entvars.Get(clent)
 	org := vec.Add(cev.Origin, cev.ViewOfs)
 	// find the client's PVS
 	pvs := s.worldModel.FatPVS(org)
 
 	// send over all entities (except the client) that touch the pvs
 	for ent := 1; ent < s.numEdicts; ent++ {
-		ev := entvars.Get(ent)
+		ev := s.entvars.Get(ent)
 		edict := &s.edicts[ent]
 
 		// check if we need to send this edict
@@ -849,7 +926,7 @@ func (s *Server) WriteEntitiesToClient(clent int) {
 			// clent is ALLWAYS sent
 
 			// ignore ents without visible models
-			mn, err := progsdat.String(ev.Model)
+			mn, err := s.progsdat.String(ev.Model)
 			if ev.ModelIndex == 0 || err != nil || len(mn) == 0 {
 				continue
 			}
@@ -890,7 +967,7 @@ func (s *Server) WriteEntitiesToClient(clent int) {
 
 		// max size for protocol 15 is 18 bytes.
 		// for protocol 85 the max size is 24 bytes.
-		if msgBuf.Len()+24 > msgBufMaxLen {
+		if s.msgBuf.Len()+24 > s.msgBufMaxLen {
 			slog.Warn("Packet overflow!")
 		}
 
@@ -940,7 +1017,7 @@ func (s *Server) WriteEntitiesToClient(clent int) {
 		if edict.SendInterval {
 			eu.SetLerpFinish(int32(math.Round((ev.NextThink - s.time) * 255)))
 		}
-		svc.WriteEntityUpdate(eu, s.protocol, s.protocolFlags, &msgBuf)
+		svc.WriteEntityUpdate(eu, s.protocol, s.protocolFlags, &s.msgBuf)
 	}
 }
 
@@ -958,35 +1035,47 @@ func init() {
 // Grabs the current state of each client for saving across the
 // transition to another level
 func (s *Server) saveSpawnparms() error {
-	svs.serverFlags = progsdat.Globals.ServerFlags
+	s.svs.serverFlags = s.progsdat.Globals.ServerFlags
 
-	for _, c := range sv_clients {
+	for _, c := range s.clients {
 		if !c.active {
 			continue
 		}
 		// call the progs to get default spawn parms for the new client
-		progsdat.Globals.Self = int32(c.edictId)
-		if err := s.vm.ExecuteProgram(progsdat.Globals.SetChangeParms, s); err != nil {
+		s.progsdat.Globals.Self = int32(c.edictId)
+		if err := s.vm.ExecuteProgram(s.progsdat.Globals.SetChangeParms, s); err != nil {
 			return err
 		}
-		c.spawnParams = progsdat.Globals.Parm
+		c.spawnParams = s.progsdat.Globals.Parm
 	}
 	return nil
 }
 
 func (s *Server) ChangeLevel(mapName string, pcl int) error {
+	return s.do(func() error {
+		return s.changeLevel(mapName, pcl)
+	})
+}
+
+func (s *Server) changeLevel(mapName string, pcl int) error {
 	if err := s.saveSpawnparms(); err != nil {
 		return err
 	}
-	if err := s.SpawnServer(mapName, pcl); err != nil {
+	if err := s.spawnServer(mapName, pcl); err != nil {
 		return fmt.Errorf("cannot run map %s: %w", mapName, err)
 	}
 	return nil
 }
 
 func (s *Server) SpawnSaveGameServer(data *protos.SaveGame, pcl int) error {
+	return s.do(func() error {
+		return s.spawnSaveGameServer(data, pcl)
+	})
+}
+
+func (s *Server) spawnSaveGameServer(data *protos.SaveGame, pcl int) error {
 	cvars.Skill.SetValue(float32(data.GetCurrentSkill()))
-	if err := s.SpawnServer(data.GetMapName(), pcl); err != nil {
+	if err := s.spawnServer(data.GetMapName(), pcl); err != nil {
 		return err
 	}
 	// pause until all clients connect
@@ -998,24 +1087,30 @@ func (s *Server) SpawnSaveGameServer(data *protos.SaveGame, pcl int) error {
 		return err
 	}
 	s.time = data.GetMapTime()
-	copy(sv_clients[0].spawnParams[:], data.GetSpawnParams())
+	copy(s.clients[0].spawnParams[:], data.GetSpawnParams())
 	return nil
 }
 
 func (s *Server) ResetServer() error {
-	if !s.active {
+	return s.do(func() error {
+		return s.resetServer()
+	})
+}
+
+func (s *Server) resetServer() error {
+	if !s.active.Load() {
 		return nil
 	}
 	mapname := s.name // s.name gets cleared in spawnserver
 	pcl := s.protocol // s.protocol gets cleared in spawnserver
-	if err := s.SpawnServer(mapname, pcl); err != nil {
+	if err := s.spawnServer(mapname, pcl); err != nil {
 		return fmt.Errorf("cannot restart map %s: %w", mapname, err)
 	}
 	return nil
 }
 
 func (s *Server) reset() {
-	s.active = false
+	s.active.Store(false)
 	s.paused = false
 	s.loadGame = false
 	s.time = 1.0
@@ -1033,7 +1128,7 @@ func (s *Server) reset() {
 	s.soundPrecache = s.soundPrecache[:0]
 	s.soundPrecache = append(s.soundPrecache, string([]byte{0, 0, 0, 0, 0, 0, 0, 0}))
 	s.lightStyles = [64]string{}
-	s.name = ""
+	s.setMapName("")
 	s.modelPrecache = s.modelPrecache[:0]
 	s.modelPrecache = append(s.modelPrecache, string([]byte{0, 0, 0, 0, 0, 0, 0, 0}))
 	s.models = s.models[:0]
@@ -1043,6 +1138,12 @@ func (s *Server) reset() {
 
 // This is called at the start of each level
 func (s *Server) SpawnServer(mapName string, pcl int) error {
+	return s.do(func() error {
+		return s.spawnServer(mapName, pcl)
+	})
+}
+
+func (s *Server) spawnServer(mapName string, pcl int) error {
 	// let's not have any servers with no name
 	if len(cvars.HostName.String()) == 0 {
 		cvars.HostName.SetByString("UNNAMED")
@@ -1053,14 +1154,14 @@ func (s *Server) SpawnServer(mapName string, pcl int) error {
 	s.vm.changeLevelIssued = false
 
 	// tell all connected clients that we are going to a new level
-	if s.Active() {
+	if s.active.Load() {
 		s.sendReconnect()
 	}
 
 	// set up the new server
 	s.freeEdicts()
 	s.reset()
-	s.name = mapName
+	s.setMapName(mapName)
 	s.protocol = pcl
 
 	if s.protocol == protocol.RMQ || s.protocol == protocol.GoQuake {
@@ -1073,7 +1174,7 @@ func (s *Server) SpawnServer(mapName string, pcl int) error {
 	if err != nil {
 		log.Fatalf("Failed to load progs.dat: %v", err)
 	}
-	progsdat = p
+	s.progsdat = p
 	s.vm.prog = p
 
 	// allocate server memory
@@ -1081,18 +1182,18 @@ func (s *Server) SpawnServer(mapName string, pcl int) error {
 	s.allocEdicts()
 
 	// leave slots at start for clients only
-	s.numEdicts = svs.maxClients + 1
+	s.numEdicts = s.svs.maxClients + 1
 	for i := 0; i < s.numEdicts; i++ {
 		s.clearEdict(i)
 	}
-	for i := 0; i < svs.maxClients; i++ {
-		sv_clients[i].edictId = i + 1
+	for i := 0; i < s.svs.maxClients; i++ {
+		s.clients[i].edictId = i + 1
 	}
 
 	modelName := fmt.Sprintf("maps/%s.bsp", mapName)
 
 	log.Printf("New world: %s", modelName)
-	sv_models = make(map[string]model.Model)
+	s.svModels = make(map[string]model.Model)
 	mods, err := bsp.Load(modelName)
 	if err != nil || len(mods) < 1 {
 		slog.Warn("Couldn't spawn server", slog.String("modelname", modelName))
@@ -1107,29 +1208,29 @@ func (s *Server) SpawnServer(mapName string, pcl int) error {
 	s.clearWorld()
 
 	// load the rest of the entities
-	entvars.Clear(0)
+	s.entvars.Clear(0)
 	s.edicts[0].Free = false
-	ev := entvars.Get(0)
-	ev.Model = progsdat.AddString(modelName)
+	ev := s.entvars.Get(0)
+	ev.Model = s.progsdat.AddString(modelName)
 	ev.ModelIndex = 1 // world model
 	ev.Solid = SOLID_BSP
 	ev.MoveType = progs.MoveTypePush
 
 	if cvars.Coop.Bool() {
-		progsdat.Globals.Coop = 1
+		s.progsdat.Globals.Coop = 1
 	} else {
-		progsdat.Globals.DeathMatch = cvars.DeathMatch.Value()
+		s.progsdat.Globals.DeathMatch = cvars.DeathMatch.Value()
 	}
-	progsdat.Globals.MapName = progsdat.AddString(mapName)
+	s.progsdat.Globals.MapName = s.progsdat.AddString(mapName)
 
 	// serverflags are for cross level information (sigils)
-	progsdat.Globals.ServerFlags = svs.serverFlags
+	s.progsdat.Globals.ServerFlags = s.svs.serverFlags
 
 	if err := s.loadEntities(s.worldModel.Entities, mapName); err != nil {
 		return err
 	}
 
-	s.active = true
+	s.active.Store(true)
 
 	// all setup is completed, any further precache statements are errors
 	s.state = ServerStateActive
@@ -1137,11 +1238,11 @@ func (s *Server) SpawnServer(mapName string, pcl int) error {
 	// run two frames to allow everything to settle
 	s.gametime.Reset()
 	if err := s.runPhysics(); err != nil {
-		s.active = false
+		s.active.Store(false)
 		return err
 	}
 	if err := s.runPhysics(); err != nil {
-		s.active = false
+		s.active.Store(false)
 		return err
 	}
 
@@ -1156,11 +1257,12 @@ func (s *Server) SpawnServer(mapName string, pcl int) error {
 	}
 
 	// send serverinfo to all connected clients
-	for i := 0; i < svs.maxClients; i++ {
-		if sv_clients[i].active {
-			s.SendServerinfo(sv_clients[i])
+	for i := 0; i < s.svs.maxClients; i++ {
+		if s.clients[i].active {
+			s.SendServerinfo(s.clients[i])
 		}
 	}
+	s.updateActiveClients()
 
 	slog.Debug("Server spawned.")
 	return nil
@@ -1168,18 +1270,24 @@ func (s *Server) SpawnServer(mapName string, pcl int) error {
 
 // This only happens at the end of a game, not between levels
 func (s *Server) Shutdown() error {
-	if !s.Active() {
+	return s.do(func() error {
+		return s.shutdown()
+	})
+}
+
+func (s *Server) shutdown() error {
+	if !s.active.Load() {
 		return nil
 	}
 
-	s.active = false
+	s.active.Store(false)
 
 	// flush any pending messages - like the score!!!
 	end := time.Now().Add(3 * time.Second)
 	count := 1
 	for count != 0 {
 		count = 0
-		for _, c := range sv_clients {
+		for _, c := range s.clients {
 			if c.active && c.msg.HasMessage() {
 				if c.SendMessage() != 0 {
 					c.msg.ClearMessage()
@@ -1197,9 +1305,9 @@ func (s *Server) Shutdown() error {
 	}
 
 	// make sure all the clients know we're disconnecting
-	SendToAll([]byte{svc.Disconnect})
+	s.sendToAll([]byte{svc.Disconnect})
 
-	for _, c := range sv_clients {
+	for _, c := range s.clients {
 		if c.active {
 			if err := s.Drop(c, false); err != nil {
 				return nil
@@ -1209,7 +1317,8 @@ func (s *Server) Shutdown() error {
 
 	s.worldModel = nil
 
-	CreateSVClients()
+	s.createSVClients()
+	s.activeClients.Store(0)
 	return nil
 }
 
@@ -1220,7 +1329,7 @@ func (s *Server) saveGameEdicts() []*protos.Edict {
 			eds = append(eds, &protos.Edict{})
 			continue
 		}
-		e := s.vm.saveGameEntVars(i)
+		e := s.vm.saveGameEntVars(i, s.entvars)
 
 		if /*!pr_alpha_supported &&*/ s.edicts[i].Alpha != 0 {
 			wa := s.edicts[i].Alpha
@@ -1255,7 +1364,7 @@ func (s *Server) loadGameEdicts(es []*protos.Edict) error {
 			Alpha: a,
 		}
 
-		s.vm.loadGameEntVars(i, e)
+		s.vm.loadGameEntVars(i, e, s.entvars)
 		if err := s.vm.LinkEdict(i, false, s); err != nil {
 			return err
 		}

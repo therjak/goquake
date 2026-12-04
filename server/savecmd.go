@@ -11,19 +11,18 @@ import (
 	"goquake/cbuf"
 	"goquake/cvars"
 	"goquake/filesystem"
-	"goquake/progs"
 	"goquake/protos"
 
 	"google.golang.org/protobuf/proto"
 )
 
-func saveGameComment(p *progs.LoadedProg) string {
-	levelName, err := p.String(entvars.Get(0).Message)
+func (s *Server) saveGameComment() string {
+	levelName, err := s.progsdat.String(s.entvars.Get(0).Message)
 	if err != nil {
 		levelName = ""
 	}
-	km := p.Globals.KilledMonsters
-	tm := p.Globals.TotalMonsters
+	km := s.progsdat.Globals.KilledMonsters
+	tm := s.progsdat.Globals.TotalMonsters
 	// somehow nobody can count?
 	// we should have 39 chars total available, why clip at 22 for the map?
 	// log.Printf("%-22s kills:%3d/%3d", levelName, int(km), int(tm))
@@ -36,12 +35,12 @@ func (s *Server) saveCmd(sc *SVClient, a cbuf.Arguments) {
 		return
 	}
 
-	if svs.maxClients != 1 || !sc.admin {
+	if s.svs.maxClients != 1 || !sc.admin {
 		sc.Printf("Can't save multiplayer games.\n")
 		return
 	}
 
-	if entvars.Get(sc.edictId).Health <= 0 {
+	if s.entvars.Get(sc.edictId).Health <= 0 {
 		sc.Printf("Can't savegame with a dead player\n")
 		return
 	}
@@ -62,7 +61,7 @@ func (s *Server) saveCmd(sc *SVClient, a cbuf.Arguments) {
 	sc.Printf("Saving game to %s...\n", fullname)
 
 	data := protos.SaveGame_builder{
-		Comment:      saveGameComment(progsdat),
+		Comment:      s.saveGameComment(),
 		SpawnParams:  sc.spawnParams[:], //[]float32
 		CurrentSkill: int32(cvars.Skill.Value()),
 		MapName:      s.name,

@@ -46,15 +46,13 @@ type Edict struct {
 
 }
 
-var entvars *progs.EntityVars
-
 func (s *Server) allocEdicts() {
-	entvars = progs.AllocEntvars(s.maxEdicts, progsdat.EdictSize, progsdat)
+	s.entvars = progs.AllocEntvars(s.maxEdicts, s.progsdat.EdictSize, s.progsdat)
 	s.edicts = make([]Edict, s.maxEdicts)
 }
 
 func (s *Server) freeEdicts() {
-	entvars.Free()
+	s.entvars.Free()
 	s.edicts = s.edicts[:0]
 }
 
@@ -62,14 +60,14 @@ func (s *Server) freeEdicts() {
 // FIXME: walk all entities and NULL out references to this entity
 func (v *virtualMachine) edictFree(i int, s *Server) {
 	// unlink from world bsp
-	v.UnlinkEdict(i)
+	v.UnlinkEdict(i, s)
 
 	e := &s.edicts[i]
 	e.Free = true
 	e.Alpha = 0
 	e.FreeTime = s.time
 
-	ev := entvars.Get(i)
+	ev := s.entvars.Get(i)
 	ev.Model = 0
 	ev.TakeDamage = 0
 	ev.ModelIndex = 0
@@ -84,7 +82,7 @@ func (v *virtualMachine) edictFree(i int, s *Server) {
 
 func (s *Server) clearEdict(e int) {
 	s.edicts[e] = Edict{}
-	entvars.Clear(e)
+	s.entvars.Clear(e)
 }
 
 // Either finds a free edict, or allocates a new one.
@@ -93,13 +91,13 @@ func (s *Server) clearEdict(e int) {
 // instead of being removed and recreated, which can cause interpolated
 // angles and bad trails.
 func (s *Server) edictAlloc() (int, error) {
-	i := svs.maxClients + 1
+	i := s.svs.maxClients + 1
 	for ; i < s.numEdicts; i++ {
 		e := &s.edicts[i]
 		// the first couple seconds of server time can involve a lot of
 		// freeing and allocating, so relax the replacement policy
 		if e.Free && (e.FreeTime < 2 || s.time-e.FreeTime > 0.5) {
-			entvars.Clear(i)
+			s.entvars.Clear(i)
 			e.Free = false
 			return i, nil
 		}
@@ -123,7 +121,7 @@ func entAlphaEncode(a float32) byte {
 }
 
 func (s *Server) updateEdictAlpha(ent int) {
-	v, err := entvars.FieldValue(ent, "alpha")
+	v, err := s.entvars.FieldValue(ent, "alpha")
 	if err != nil {
 		return
 	}
@@ -132,7 +130,7 @@ func (s *Server) updateEdictAlpha(ent int) {
 
 func (s *Server) parse(ed int, data *bsp.Entity) {
 	if ed != 0 {
-		entvars.Clear(ed)
+		s.entvars.Clear(ed)
 	}
 	for _, on := range data.PropertyNames() {
 		// some hacks...
@@ -145,7 +143,7 @@ func (s *Server) parse(ed int, data *bsp.Entity) {
 		if n == "light" {
 			n = "light_lev"
 		}
-		def, err := progsdat.FindFieldDef(n)
+		def, err := s.progsdat.FindFieldDef(n)
 		if err != nil {
 			if n != "sky" && n != "fog" && n != "alpha" {
 				slog.Debug("Can't find field", slog.String("field", n))
@@ -156,7 +154,7 @@ func (s *Server) parse(ed int, data *bsp.Entity) {
 		if angleHack {
 			p = fmt.Sprintf("0 %s 0", p)
 		}
-		entvars.ParsePair(ed, def, p)
+		s.entvars.ParsePair(ed, def, p)
 	}
 }
 
@@ -177,7 +175,7 @@ const (
 // Used for both fresh maps and savegame loads.  A fresh map would also need
 // to call ED_CallSpawnFunctions () to let the objects initialize themselves.
 func (s *Server) loadEntities(data []*bsp.Entity, mapName string) error {
-	progsdat.Globals.Time = s.time
+	s.progsdat.Globals.Time = s.time
 	inhibit := 0
 	eNr := -1
 
@@ -195,7 +193,7 @@ func (s *Server) loadEntities(data []*bsp.Entity, mapName string) error {
 		}
 		s.parse(eNr, j)
 
-		ev := entvars.Get(eNr)
+		ev := s.entvars.Get(eNr)
 
 		// remove things from different skill levels or deathmatch
 		if cvars.DeathMatch.Bool() {
@@ -219,8 +217,8 @@ func (s *Server) loadEntities(data []*bsp.Entity, mapName string) error {
 			continue
 		}
 
-		fname, _ := progsdat.String(ev.ClassName)
-		fidx, err := progsdat.FindFunction(fname)
+		fname, _ := s.progsdat.String(ev.ClassName)
+		fidx, err := s.progsdat.FindFunction(fname)
 
 		if err != nil {
 			slog.Warn("No spawn function", slog.String("map", mapName))
@@ -229,7 +227,7 @@ func (s *Server) loadEntities(data []*bsp.Entity, mapName string) error {
 			continue
 		}
 
-		progsdat.Globals.Self = int32(eNr)
+		s.progsdat.Globals.Self = int32(eNr)
 		if err := s.vm.ExecuteProgram(int32(fidx), s); err != nil {
 			return err
 		}
