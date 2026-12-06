@@ -447,8 +447,8 @@ func TestLoopbackGetMessageAfterClose(t *testing.T) {
 }
 
 func TestLocalConnectQueueFullAndDrain(t *testing.T) {
-	StopListen()
-	defer StopListen()
+	Shutdown()
+	defer Shutdown()
 
 	var clients []*Connection
 	for i := range cap(loopAcceptChan) {
@@ -472,26 +472,66 @@ func TestLocalConnectQueueFullAndDrain(t *testing.T) {
 		t.Fatalf("conuuids len = %d, want %d", numTracked, cap(loopAcceptChan))
 	}
 
-	// StopListen must drain pending loopback connections and clean up conuuids.
-	StopListen()
+	// Shutdown must drain pending loopback connections and clean up conuuids.
+	Shutdown()
 
 	if conn := CheckNewConnections(); conn != nil {
 		conn.Close()
-		t.Fatalf("expected nil from CheckNewConnections after StopListen")
+		t.Fatalf("expected nil from CheckNewConnections after Shutdown")
 	}
 
 	netMu.RLock()
 	numTracked = len(conuuids)
 	netMu.RUnlock()
 	if numTracked != 0 {
-		t.Fatalf("conuuids len after StopListen = %d, want 0", numTracked)
+		t.Fatalf("conuuids len after Shutdown = %d, want 0", numTracked)
 	}
 
 	// Unaccepted clients should observe their peer as closed.
 	for i, c := range clients {
 		if _, err := c.GetMessage(); err == nil {
-			t.Fatalf("client %d GetMessage returned nil error after StopListen", i)
+			t.Fatalf("client %d GetMessage returned nil error after Shutdown", i)
 		}
+	}
+}
+
+func TestListenAndStopListenPreservePendingLoopback(t *testing.T) {
+	Shutdown()
+	defer Shutdown()
+
+	origPort := Port()
+	SetPort(0)
+	defer SetPort(origPort)
+
+	clientConn, err := Connect(LocalAddress)
+	if err != nil {
+		t.Fatalf("Connect(LOCAL) failed: %v", err)
+	}
+	defer clientConn.Close()
+
+	// Starting or stopping UDP listening must not close pending loopback connections.
+	Listen(4)
+	if !Listening() {
+		t.Fatalf("expected Listening() to be true after Listen(4)")
+	}
+	StopListen()
+
+	if res := clientConn.SendMessage([]byte("hello")); res != 1 {
+		t.Fatalf("SendMessage after Listen/StopListen = %d, want 1", res)
+	}
+
+	serverConn := CheckNewConnections()
+	if serverConn == nil {
+		t.Fatalf("expected pending loopback connection from CheckNewConnections")
+	}
+	defer serverConn.Close()
+
+	data, err := serverConn.GetMessage()
+	if err != nil {
+		t.Fatalf("server GetMessage failed: %v", err)
+	}
+	if string(data) != "\x01hello" {
+		t.Fatalf("got %q, want %q", data, "\x01hello")
 	}
 }
 

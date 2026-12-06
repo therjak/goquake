@@ -841,6 +841,7 @@ func (c *Connection) CanSendMessage() bool {
 
 func Shutdown() {
 	StopListen()
+	drainLoopAccept()
 }
 
 var (
@@ -943,7 +944,6 @@ func stopListenLocked() {
 			}
 		}
 	}
-	drainLoopAccept()
 }
 
 const (
