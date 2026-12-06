@@ -14,10 +14,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 
 	"goquake/protocol"
-
-	"github.com/google/uuid"
 )
 
 // qboolean = C.int
