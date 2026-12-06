@@ -1432,7 +1432,7 @@ func clientRecordDemo(a cbuf.Arguments) error {
 	if len(args) > 1 {
 		// THERJAK: this should be the same as
 		// if err := hostMap(cmd.Parse(fmt.Sprintf(....)); ...
-		if err := cbuf.ExecuteCommand(
+		if err := cmdBuf.ExecuteCommand(
 			fmt.Sprintf("map %s", args[1].String())); err != nil {
 			return err
 		}
@@ -1577,7 +1577,7 @@ func CL_NextDemo() error {
 
 	screen.BeginLoadingPlaque()
 
-	cbuf.InsertText(fmt.Sprintf("playdemo %s\n", cls.demos[cls.demoNum]))
+	cmdBuf.InsertText(fmt.Sprintf("playdemo %s\n", cls.demos[cls.demoNum]))
 	cls.demoNum++
 	return nil
 }

@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"goquake/bsp"
-	"goquake/cbuf"
 	cmdl "goquake/commandline"
 	"goquake/conlog"
 	"goquake/cvars"
@@ -74,7 +73,7 @@ func (c *Client) ParseServerMessage(pb *protos.ServerMessage) (serverState, erro
 			screen.CenterPrint(scmd.GetCenterPrint())
 			console.CenterPrint(scmd.GetCenterPrint())
 		case protos.SCmd_StuffText_case:
-			cbuf.AddText(scmd.GetStuffText())
+			cmdBuf.AddText(scmd.GetStuffText())
 		case protos.SCmd_Damage_case:
 			d := scmd.GetDamage()
 			pos := d.GetPosition()

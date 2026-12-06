@@ -11,8 +11,9 @@ import (
 	"strings"
 
 	"goquake/bsp"
-	"goquake/cbuf"
+	"goquake/conlog"
 	"goquake/cvars"
+	"goquake/filesystem"
 	"goquake/math"
 	"goquake/math/vec"
 	"goquake/model"
@@ -831,7 +832,7 @@ func (v *virtualMachine) localCmd(s *Server) error {
 		v.abort()
 		return errProgram
 	}
-	cbuf.AddText(str)
+	s.cbuf.AddText(str)
 	return nil
 }
 
@@ -1652,7 +1653,6 @@ func (v *virtualMachine) changeLevel(s *Server) error {
 	if v.changeLevelIssued {
 		return nil
 	}
-	v.changeLevelIssued = true
 
 	i := v.prog.Globals.Parm0[0]
 	st, err := v.prog.String(i)
@@ -1661,8 +1661,17 @@ func (v *virtualMachine) changeLevel(s *Server) error {
 		v.abort()
 		return errProgram
 	}
-	cbuf.AddText(fmt.Sprintf("changelevel %s\n", st))
+	v.issueChangeLevel(s, st)
 	return nil
+}
+
+func (v *virtualMachine) issueChangeLevel(s *Server, level string) {
+	if _, err := filesystem.Stat(fmt.Sprintf("maps/%s.bsp", level)); err != nil {
+		conlog.Printf("cannot find map %s\n", level)
+		return
+	}
+	v.changeLevelIssued = true
+	s.cbuf.AddText(fmt.Sprintf("changelevel %s\n", level))
 }
 
 func (v *virtualMachine) moveToGoal(s *Server) error {

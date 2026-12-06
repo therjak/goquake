@@ -4,7 +4,6 @@ package quakelib
 import (
 	"fmt"
 
-	"goquake/cbuf"
 	"goquake/cvars"
 	kc "goquake/keycode"
 	"goquake/keys"
@@ -85,9 +84,9 @@ func (m *MenuItemResolution) Draw() {
 
 type MenuItemFullscreen struct{ qMenuItem }
 
-func (m *MenuItemFullscreen) Left()  { cbuf.AddText("toggle vid_fullscreen\n") }
-func (m *MenuItemFullscreen) Right() { cbuf.AddText("toggle vid_fullscreen\n") }
-func (m *MenuItemFullscreen) Enter() { cbuf.AddText("toggle vid_fullscreen\n") }
+func (m *MenuItemFullscreen) Left()  { cmdBuf.AddText("toggle vid_fullscreen\n") }
+func (m *MenuItemFullscreen) Right() { cmdBuf.AddText("toggle vid_fullscreen\n") }
+func (m *MenuItemFullscreen) Enter() { cmdBuf.AddText("toggle vid_fullscreen\n") }
 func (m *MenuItemFullscreen) Draw() {
 	drawString(16, m.Y, "        Fullscreen")
 	drawCheckbox(184, m.Y, cvars.VideoFullscreen.Value() != 0)
@@ -95,9 +94,9 @@ func (m *MenuItemFullscreen) Draw() {
 
 type MenuItemVerticalSync struct{ qMenuItem }
 
-func (m *MenuItemVerticalSync) Left()  { cbuf.AddText("toggle vid_vsync\n") }
-func (m *MenuItemVerticalSync) Right() { cbuf.AddText("toggle vid_vsync\n") }
-func (m *MenuItemVerticalSync) Enter() { cbuf.AddText("toggle vid_vsync\n") }
+func (m *MenuItemVerticalSync) Left()  { cmdBuf.AddText("toggle vid_vsync\n") }
+func (m *MenuItemVerticalSync) Right() { cmdBuf.AddText("toggle vid_vsync\n") }
+func (m *MenuItemVerticalSync) Enter() { cmdBuf.AddText("toggle vid_vsync\n") }
 func (m *MenuItemVerticalSync) Draw() {
 	drawString(16, m.Y, "     Vertical sync")
 	if glSwapControl {
@@ -109,7 +108,7 @@ func (m *MenuItemVerticalSync) Draw() {
 
 type MenuItemVideoTest struct{ qMenuItem }
 
-func (m *MenuItemVideoTest) Enter() { cbuf.AddText("vid_test\n") }
+func (m *MenuItemVideoTest) Enter() { cmdBuf.AddText("vid_test\n") }
 func (m *MenuItemVideoTest) Draw() {
 	drawString(16, m.Y, "      Test changes")
 }
@@ -117,7 +116,7 @@ func (m *MenuItemVideoTest) Draw() {
 type MenuItemVideoAccept struct{ qMenuItem }
 
 func (m *MenuItemVideoAccept) Enter() {
-	cbuf.AddText("vid_restart\n")
+	cmdBuf.AddText("vid_restart\n")
 	keyDestination = keys.Game
 	qmenu.state = menu.None
 	inputActivate()

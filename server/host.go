@@ -67,6 +67,13 @@ func init() {
 }
 
 func (s *Server) ServerFrame() error {
+	if err := s.cbuf.Execute(); err != nil {
+		return err
+	}
+	if !s.active {
+		return nil
+	}
+
 	// run the world state
 	progsdat.Globals.FrameTime = float32(s.gametime.FrameTime())
 

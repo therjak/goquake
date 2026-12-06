@@ -5,7 +5,6 @@ import (
 	"bufio"
 	"os"
 
-	"goquake/cbuf"
 )
 
 var (
@@ -37,7 +36,7 @@ func hostGetConsoleCommands() {
 	for {
 		select {
 		case s := <-conReader.textChan:
-			cbuf.AddText(s)
+			cmdBuf.AddText(s)
 		default:
 			return
 		}

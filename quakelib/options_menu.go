@@ -4,7 +4,6 @@ package quakelib
 import (
 	"time"
 
-	"goquake/cbuf"
 	"goquake/cvars"
 	"goquake/input"
 	kc "goquake/keycode"
@@ -92,8 +91,8 @@ func (m *MenuItemResetConfig) Enter() {
 		QError(err.Error())
 	}
 	if ok {
-		cbuf.AddText("resetcfg\n")
-		cbuf.AddText("exec default.cfg\n")
+		cmdBuf.AddText("resetcfg\n")
+		cmdBuf.AddText("exec default.cfg\n")
 	}
 }
 
@@ -320,9 +319,9 @@ func (m *MenuItemMouseLook) Right() {
 }
 func (m *MenuItemMouseLook) Enter() {
 	if input.MLook.Down() {
-		cbuf.AddText("-mlook\n")
+		cmdBuf.AddText("-mlook\n")
 	} else {
-		cbuf.AddText("+mlook\n")
+		cmdBuf.AddText("+mlook\n")
 	}
 }
 
