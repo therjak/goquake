@@ -49,8 +49,7 @@ func portCmd(a cbuf.Arguments) error {
 		net.SetPort(arg)
 		if svTODO.Listening() {
 			// Force a change to the new port
-			cbuf.AddText("listen false\n")
-			cbuf.AddText("listen true\n")
+			svTODO.Listen()
 		}
 	}
 	return nil
@@ -71,13 +70,13 @@ func maxPlayersCmd(a cbuf.Arguments) error {
 			arg = svTODO.MaxClientsLimit()
 			conlog.Printf("maxplayers set to %d", arg)
 		}
+		svTODO.SetMaxClients(arg)
 		if arg == 1 && svTODO.Listening() {
-			cbuf.AddText("listen false\n")
+			svTODO.StopListen()
 		}
 		if arg > 1 && !svTODO.Listening() {
-			cbuf.AddText("listen true\n")
+			svTODO.Listen()
 		}
-		svTODO.SetMaxClients(arg)
 		if arg == 1 {
 			cvars.DeathMatch.SetByString("0")
 		} else if !cvars.Coop.Bool() {
