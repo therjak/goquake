@@ -4,7 +4,6 @@ package quakelib
 import (
 	"fmt"
 
-	"goquake/cbuf"
 	"goquake/cvars"
 	kc "goquake/keycode"
 	"goquake/keys"
@@ -198,14 +197,14 @@ func (m *netSetupAcceptMenuItem) Draw() {
 func (mi *netSetupAcceptMenuItem) Enter() {
 	m := &netSetupMenu
 	if m.playername != cvars.ClientName.String() {
-		cbuf.AddText(fmt.Sprintf("name \"%s\"\n", m.playername))
+		cmdBuf.AddText(fmt.Sprintf("name \"%s\"\n", m.playername))
 	}
 	if m.hostname != cvars.HostName.String() {
 		cvars.HostName.SetByString(m.hostname)
 	}
 	c := int(cvars.ClientColor.Value())
 	if m.topColor != (c>>4) || m.bottomColor != (c&15) {
-		cbuf.AddText(fmt.Sprintf("color %d %d\n", m.topColor, m.bottomColor))
+		cmdBuf.AddText(fmt.Sprintf("color %d %d\n", m.topColor, m.bottomColor))
 	}
 
 	enterMultiPlayerMenu()

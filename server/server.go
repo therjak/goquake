@@ -9,7 +9,10 @@ import (
 	"runtime/debug"
 	"time"
 
+	"goquake/alias"
 	"goquake/bsp"
+	"goquake/cbuf"
+	"goquake/cmd"
 	cmdl "goquake/commandline"
 	"goquake/cvar"
 	"goquake/cvars"
@@ -102,7 +105,8 @@ type Server struct {
 	numEdicts int
 	maxEdicts int
 
-	protocol int
+	defaultProtocol int
+	protocol        int
 
 	rand rand.Generator
 
@@ -119,6 +123,9 @@ type Server struct {
 
 	state ServerState // some actions are only valid during load
 
+	cbuf     cbuf.CommandBuffer
+	commands *cmd.Commands
+	aliases  *alias.Aliases
 }
 
 var (
@@ -134,10 +141,12 @@ var (
 
 func NewServer(cv *cvar.Cvars) *Server {
 	s := &Server{
-		models: make([]model.Model, 1),
-		vm:     NewVirtualMachine(cv),
-		rand:   rand.New(0),
+		models:          make([]model.Model, 1),
+		vm:              NewVirtualMachine(cv),
+		rand:            rand.New(0),
+		defaultProtocol: cmdl.Protocol(),
 	}
+	s.initCommands(cv)
 	cvars.ServerGravity.SetCallback(s.notifyCallback)
 	cvars.ServerFriction.SetCallback(s.notifyCallback)
 	cvars.ServerMaxSpeed.SetCallback(s.notifyCallback)
@@ -150,6 +159,21 @@ func NewServer(cv *cvar.Cvars) *Server {
 
 func (s *Server) Map() string {
 	return s.name
+}
+
+func (s *Server) Protocol() int {
+	return s.defaultProtocol
+}
+
+func (s *Server) SetProtocol(pcl int) error {
+	switch pcl {
+	case protocol.NetQuake, protocol.FitzQuake, protocol.RMQ, protocol.GoQuake:
+		s.defaultProtocol = pcl
+		return nil
+	default:
+		return fmt.Errorf("Bad protocol version request %v. Accepted values: %v, %v, %v.",
+			pcl, protocol.NetQuake, protocol.FitzQuake, protocol.RMQ)
+	}
 }
 
 func (s *Server) MaxClients() int {
@@ -974,19 +998,19 @@ func (s *Server) saveSpawnparms() error {
 	return nil
 }
 
-func (s *Server) ChangeLevel(mapName string, pcl int) error {
+func (s *Server) ChangeLevel(mapName string) error {
 	if err := s.saveSpawnparms(); err != nil {
 		return err
 	}
-	if err := s.SpawnServer(mapName, pcl); err != nil {
+	if err := s.SpawnServer(mapName); err != nil {
 		return fmt.Errorf("cannot run map %s: %w", mapName, err)
 	}
 	return nil
 }
 
-func (s *Server) SpawnSaveGameServer(data *protos.SaveGame, pcl int) error {
+func (s *Server) SpawnSaveGameServer(data *protos.SaveGame) error {
 	cvars.Skill.SetValue(float32(data.GetCurrentSkill()))
-	if err := s.SpawnServer(data.GetMapName(), pcl); err != nil {
+	if err := s.SpawnServer(data.GetMapName()); err != nil {
 		return err
 	}
 	// pause until all clients connect
@@ -1007,8 +1031,7 @@ func (s *Server) ResetServer() error {
 		return nil
 	}
 	mapname := s.name // s.name gets cleared in spawnserver
-	pcl := s.protocol // s.protocol gets cleared in spawnserver
-	if err := s.SpawnServer(mapname, pcl); err != nil {
+	if err := s.SpawnServer(mapname); err != nil {
 		return fmt.Errorf("cannot restart map %s: %w", mapname, err)
 	}
 	return nil
@@ -1042,7 +1065,7 @@ func (s *Server) reset() {
 }
 
 // This is called at the start of each level
-func (s *Server) SpawnServer(mapName string, pcl int) error {
+func (s *Server) SpawnServer(mapName string) error {
 	// let's not have any servers with no name
 	if len(cvars.HostName.String()) == 0 {
 		cvars.HostName.SetByString("UNNAMED")
@@ -1061,7 +1084,7 @@ func (s *Server) SpawnServer(mapName string, pcl int) error {
 	s.freeEdicts()
 	s.reset()
 	s.name = mapName
-	s.protocol = pcl
+	s.protocol = s.defaultProtocol
 
 	if s.protocol == protocol.RMQ || s.protocol == protocol.GoQuake {
 		s.protocolFlags = protocol.PRFL_INT32COORD | protocol.PRFL_SHORTANGLE
@@ -1168,6 +1191,7 @@ func (s *Server) SpawnServer(mapName string, pcl int) error {
 
 // This only happens at the end of a game, not between levels
 func (s *Server) Shutdown() error {
+	s.cbuf.Clear()
 	if !s.Active() {
 		return nil
 	}

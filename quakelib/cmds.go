@@ -18,6 +18,7 @@ import (
 var (
 	commands = cmd.New()
 	aliases  = alias.New()
+	cmdBuf   cbuf.CommandBuffer
 )
 
 func must(err error) {
@@ -31,7 +32,7 @@ func init() {
 	must(commandVars.Commands(commands))
 	must(input.Commands(commands))
 	must(cvars.Register(commandVars))
-	cbuf.SetCommandExecutors([]cbuf.Efunc{
+	cmdBuf.SetCommandExecutors([]cbuf.Efunc{
 		commands.Execute(),
 		aliases.Execute(),
 		commandVars.Execute(),
@@ -77,7 +78,7 @@ func executeCommandLineScripts(_ cbuf.Arguments) error {
 		}
 	}
 	if len(cmd) > 0 {
-		cbuf.InsertText(cmd)
+		cmdBuf.InsertText(cmd)
 	}
 	return nil
 }
@@ -92,14 +93,14 @@ func execFile(a cbuf.Arguments) error {
 	if err != nil {
 		if args[1].String() == "default.cfg" {
 			conlog.Printf("execing %v\n", args[1])
-			cbuf.InsertText(defaultCfg)
+			cmdBuf.InsertText(defaultCfg)
 		} else {
 			conlog.Printf("couldn't exec %v\n", args[1])
 		}
 		return nil
 	}
 	conlog.Printf("execing %v\n", args[1])
-	cbuf.InsertText(string(b))
+	cmdBuf.InsertText(string(b))
 	return nil
 }
 

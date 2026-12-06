@@ -321,7 +321,7 @@ func hostMap(a cbuf.Arguments) error {
 	mapName := args[0].String()
 	mapName = strings.TrimSuffix(mapName, ".bsp")
 
-	if err := svTODO.SpawnServer(mapName, sv_protocol); err != nil {
+	if err := svTODO.SpawnServer(mapName); err != nil {
 		return err
 	}
 
@@ -348,9 +348,10 @@ func hostChangelevel(a cbuf.Arguments) error {
 	}
 	level := args[0].String()
 	if _, err := filesystem.Stat(fmt.Sprintf("maps/%s.bsp", level)); err != nil {
-		return fmt.Errorf("cannot find map %s", level)
+		conlog.Printf("cannot find map %s\n", level)
+		return nil
 	}
-	if err := svTODO.ChangeLevel(level, sv_protocol); err != nil {
+	if err := svTODO.ChangeLevel(level); err != nil {
 		return err
 	}
 	if !cmdl.Dedicated() {

@@ -29,7 +29,6 @@ import (
 )
 
 var (
-	sv_protocol     int
 	hostInitialized bool
 	commandVars     = cvars.New()
 	svTODO          = server.NewServer(commandVars)
@@ -41,18 +40,16 @@ func svProtocol(a cbuf.Arguments) error {
 	default:
 		conlog.Printf("usage: sv_protocol <protocol>\n")
 	case 0:
-		conlog.Printf(`"sv_protocol" is "%v"`+"\n", sv_protocol)
+		conlog.Printf(`"sv_protocol" is "%v"`+"\n", svTODO.Protocol())
 	case 1:
 		i := args[0].Int()
-		switch i {
-		case protocol.NetQuake, protocol.FitzQuake, protocol.RMQ, protocol.GoQuake:
-			sv_protocol = i
-			if svTODO.Active() {
-				conlog.Printf("changes will not take effect until the next level load.\n")
-			}
-		default:
+		if err := svTODO.SetProtocol(i); err != nil {
 			conlog.Printf("sv_protocol must be %v or %v or %v\n",
 				protocol.NetQuake, protocol.FitzQuake, protocol.RMQ)
+			return nil
+		}
+		if svTODO.Active() {
+			conlog.Printf("changes will not take effect until the next level load.\n")
 		}
 	}
 	return nil
@@ -70,14 +67,11 @@ var protocolMap = map[int]string{
 }
 
 func serverInit() error {
-	sv_protocol = cmdl.Protocol()
-	switch sv_protocol {
-	case protocol.NetQuake, protocol.FitzQuake, protocol.RMQ, protocol.GoQuake:
-		log.Printf("Server using protocol %v (%s)", sv_protocol, protocolMap[sv_protocol])
-	default:
-		return fmt.Errorf("Bad protocol version request %v. Accepted values: %v, %v, %v.",
-			sv_protocol, protocol.NetQuake, protocol.FitzQuake, protocol.RMQ)
+	pcl := cmdl.Protocol()
+	if err := svTODO.SetProtocol(pcl); err != nil {
+		return err
 	}
+	log.Printf("Server using protocol %v (%s)", pcl, protocolMap[pcl])
 	return nil
 }
 
@@ -146,19 +140,19 @@ func CallCMain() error {
 
 	hostInitialized = true
 	conlog.Printf("\n========= Quake Initialized =========\n\n")
-	cbuf.AddText("alias startmap_sp \"map start\"\n")
-	cbuf.AddText("alias startmap_dm \"map start\"\n")
 
 	if !cmdl.Dedicated() {
-		cbuf.InsertText("exec quake.rc\n")
+		cmdBuf.InsertText("exec quake.rc\n")
 		// two leading newlines because the command buffer swallows one of them.
-		cbuf.AddText("\n\nvid_unlock\n")
+		cmdBuf.AddText("\n\nvid_unlock\n")
 	} else {
-		cbuf.AddText("exec autoexec.cfg\n")
-		cbuf.AddText("stuffcmds")
-		cbuf.Execute()
+		cmdBuf.AddText("exec autoexec.cfg\n")
+		cmdBuf.AddText("stuffcmds")
+		if err := cmdBuf.Execute(); err != nil {
+			return err
+		}
 		if !svTODO.Active() {
-			cbuf.AddText("startmap_dm\n")
+			cmdBuf.AddText("map start\n")
 		}
 	}
 
@@ -291,7 +285,9 @@ func executeFrame() {
 	sendKeyEvents()
 
 	// process console commands
-	cbuf.Execute()
+	if err := cmdBuf.Execute(); err != nil {
+		HostError(err)
+	}
 
 	// if running the server locally, make intentions now
 	if svTODO.Active() {

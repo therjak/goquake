@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"goquake/cbuf"
 	"goquake/filesystem"
 	kc "goquake/keycode"
 	"goquake/keys"
@@ -85,7 +84,7 @@ func (m *fileMenuItem) Save() {
 	inputActivate()
 	keyDestination = keys.Game
 	// TODO: use a direct save m.filename not cbuf style
-	cbuf.AddText(fmt.Sprintf("save %s\n", m.filename))
+	cmdBuf.AddText(fmt.Sprintf("save %s\n", m.filename))
 }
 func (m *fileMenuItem) Load() {
 
@@ -101,7 +100,7 @@ func (m *fileMenuItem) Load() {
 	screen.BeginLoadingPlaque()
 
 	// This should be direct instead of cbuf style
-	cbuf.AddText(fmt.Sprintf("load %s\n", m.filename))
+	cmdBuf.AddText(fmt.Sprintf("load %s\n", m.filename))
 }
 
 func (m *qFileMenu) update() {

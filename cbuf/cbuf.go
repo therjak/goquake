@@ -6,10 +6,6 @@ import (
 	"strings"
 )
 
-var (
-	cbuf CommandBuffer
-)
-
 type CommandBuffer struct {
 	// original: buffer of 8192 byte size
 	buf string
@@ -20,8 +16,8 @@ type CommandBuffer struct {
 	wait bool
 }
 
-func (c *CommandBuffer) Execute() {
-	for len(c.buf) != 0 {
+func (c *CommandBuffer) Execute() error {
+	for len(c.buf) > 0 {
 		i := 0
 		quote := false
 	LineLoop:
@@ -46,13 +42,18 @@ func (c *CommandBuffer) Execute() {
 			i++
 		}
 		c.buf = c.buf[i:]
-		c.ex.execute(c, line)
+
+		if err := c.ex.execute(c, line); err != nil {
+			return err
+		}
+
 		if c.wait {
 			// wait for the next frame to continue executing
 			c.wait = false
-			return
+			return nil
 		}
 	}
+	return nil
 }
 
 func (c *CommandBuffer) AddText(text string) {
@@ -83,24 +84,11 @@ func (c *CommandBuffer) Buf() string {
 	return c.buf
 }
 
-// TODO(therjak): the following functions are deprecated and should be removed
-
-func Execute() {
-	cbuf.Execute()
+func (c *CommandBuffer) Clear() {
+	c.buf = ""
+	c.wait = false
 }
 
-func InsertText(text string) {
-	cbuf.InsertText(text)
-}
-
-func AddText(text string) {
-	cbuf.AddText(text)
-}
-
-func SetCommandExecutors(e []Efunc) {
-	cbuf.SetCommandExecutors(e)
-}
-
-func ExecuteCommand(s string) error {
-	return cbuf.ex.execute(&cbuf, s)
+func (c *CommandBuffer) ExecuteCommand(s string) error {
+	return c.ex.execute(c, s)
 }

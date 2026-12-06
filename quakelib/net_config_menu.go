@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strconv"
 
-	"goquake/cbuf"
 	kc "goquake/keycode"
 	"goquake/keys"
 	"goquake/menu"
@@ -130,7 +129,7 @@ func (m *serverNameMenuItem) HandleRune(key rune) {
 /*
 * This is probably better done in Enter
 func (m *serverNameMenuItem) Accept() {
-	cbuf.AddText(fmt.Sprintf("connect \"%s\"\n", m.serverName))
+	cmdBuf.AddText(fmt.Sprintf("connect \"%s\"\n", m.serverName))
 }
 */
 
@@ -143,7 +142,7 @@ func (m *serverNameMenuItem) Enter() {
 	qmenu.playEnterSound = true
 	m.accepter.Accept()
 	enterMenuNone()
-	cbuf.AddText(fmt.Sprintf("connect \"%s\"\n", m.serverName))
+	cmdBuf.AddText(fmt.Sprintf("connect \"%s\"\n", m.serverName))
 }
 
 type portMenuItem struct {
@@ -181,7 +180,7 @@ func (m *portMenuItem) Accept() {
 	if err != nil || p > 65535 {
 		p = m.port
 	}
-	cbuf.AddText("stopdemo\n")
+	cmdBuf.AddText("stopdemo\n")
 	net.SetPort(p)
 }
 

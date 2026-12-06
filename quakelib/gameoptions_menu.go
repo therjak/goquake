@@ -5,7 +5,6 @@ package quakelib
 import (
 	"fmt"
 
-	"goquake/cbuf"
 	cmdl "goquake/commandline"
 	"goquake/cvars"
 	kc "goquake/keycode"
@@ -35,7 +34,7 @@ type mapSelector struct {
 }
 
 func (m *mapSelector) Accept() {
-	cbuf.AddText(fmt.Sprintf("map %s\n", m.Level().ID))
+	cmdBuf.AddText(fmt.Sprintf("map %s\n", m.Level().ID))
 }
 
 func (m *mapSelector) NextLevel() {
@@ -141,7 +140,7 @@ func (m *maxPlayersMenuItem) Update(a qAccept) {
 }
 
 func (m *maxPlayersMenuItem) Accept() {
-	cbuf.AddText(fmt.Sprintf("maxplayers %d\n", m.maxPlayers))
+	cmdBuf.AddText(fmt.Sprintf("maxplayers %d\n", m.maxPlayers))
 }
 
 func (m *maxPlayersMenuItem) Draw() {
@@ -285,9 +284,9 @@ func (m *beginGameMenuItem) Enter() {
 func (m *qGameOptionsMenu) Accept() {
 	localSound(lsMenu2)
 	if ServerActive() {
-		cbuf.AddText("disconnect\n")
+		cmdBuf.AddText("disconnect\n")
 	}
-	cbuf.AddText("listen 0\n") // this seems to be a workaround to get the port set
+	cmdBuf.AddText("listen 0\n") // this seems to be a workaround to get the port set
 
 	m.items[1].Accept() // maxPlayersMenuItem
 	screen.BeginLoadingPlaque()

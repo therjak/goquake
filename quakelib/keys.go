@@ -51,7 +51,7 @@ func (k *qKeyInput) consoleKeyEvent(key kc.KeyCode) {
 	switch key {
 	case kc.KP_ENTER, kc.ENTER:
 		t := k.String() + "\n"
-		cbuf.AddText(t)
+		cmdBuf.AddText(t)
 		history.Add(k.String()) // do not duplicate the '\n'
 		conlog.Printf(t)
 		k.buf = make([]byte, 0, 40)
@@ -465,7 +465,7 @@ func keyEvent(key kc.KeyCode, down bool) {
 		b := keyBindings[key]
 		if strings.HasPrefix(b, "+") {
 			cmd := strings.Replace(b, "+", "-", 1)
-			cbuf.AddText(fmt.Sprintf("%s %d\n", cmd, key))
+			cmdBuf.AddText(fmt.Sprintf("%s %d\n", cmd, key))
 		}
 		return
 	}
@@ -483,9 +483,9 @@ func keyEvent(key kc.KeyCode, down bool) {
 		(keyDestination == keys.Game && (!console.forceDuplication || !consoleKeys[key])) {
 		b := keyBindings[key]
 		if strings.HasPrefix(b, "+") {
-			cbuf.AddText(fmt.Sprintf("%s %d\n", b, key))
+			cmdBuf.AddText(fmt.Sprintf("%s %d\n", b, key))
 		} else {
-			cbuf.AddText(b + "\n")
+			cmdBuf.AddText(b + "\n")
 		}
 	}
 	switch keyDestination {
@@ -511,12 +511,10 @@ func chatKey(key kc.KeyCode) {
 	switch key {
 	case kc.ENTER, kc.KP_ENTER:
 		if console.chatTeam {
-			cbuf.AddText("say_team \"")
+			cmdBuf.AddText(fmt.Sprintf("say_team \"%s\"\n", chatBuilder.String()))
 		} else {
-			cbuf.AddText("say \"")
+			cmdBuf.AddText(fmt.Sprintf("say \"%s\"\n", chatBuilder.String()))
 		}
-		cbuf.AddText(chatBuilder.String())
-		cbuf.AddText("\"\n")
 		chatEnd()
 	case kc.ESCAPE:
 		chatEnd()

@@ -2,7 +2,6 @@
 package quakelib
 
 import (
-	"goquake/cbuf"
 	kc "goquake/keycode"
 	"goquake/keys"
 	"goquake/menu"
@@ -80,12 +79,12 @@ func (m *MenuItemPlay) Enter() {
 	inputActivate()
 	keyDestination = keys.Game
 	if ServerActive() {
-		cbuf.AddText("disconnect\n")
+		cmdBuf.AddText("disconnect\n")
 	}
-	cbuf.AddText("maxplayers 1\n")
-	cbuf.AddText("deathmatch 0\n")
-	cbuf.AddText("coop 0\n")
-	cbuf.AddText("map start\n")
+	cmdBuf.AddText("maxplayers 1\n")
+	cmdBuf.AddText("deathmatch 0\n")
+	cmdBuf.AddText("coop 0\n")
+	cmdBuf.AddText("map start\n")
 }
 
 type MenuItemLoad struct{ qDotMenuItem }

@@ -177,7 +177,7 @@ func toggleFullScreen() {
 		} else {
 			cvars.VideoFullscreen.SetByString("1")
 		}
-		cbuf.AddText("vid_restart\n")
+		cmdBuf.AddText("vid_restart\n")
 	} else {
 		StatusbarChanged()
 		if window.Fullscreen() {
@@ -510,6 +510,6 @@ func printGLInfo() {
 
 	if vendor == "Intel" {
 		slog.Info("Intel Display Adapter detected, enabling gl_clear")
-		cbuf.AddText("gl_clear 1\n") // queue to override config file setting
+		cmdBuf.AddText("gl_clear 1\n") // queue to override config file setting
 	}
 }

@@ -4,7 +4,6 @@ package quakelib
 import (
 	"fmt"
 
-	"goquake/cbuf"
 	kc "goquake/keycode"
 	"goquake/keys"
 	"goquake/menu"
@@ -155,5 +154,5 @@ func (m *keysMenuItem) Backspace() {
 
 func (m *keysMenuItem) Change(key kc.KeyCode) {
 	cmd := fmt.Sprintf("bind \"%s\" \"%s\"\n", kc.KeyToString(key), m.bind)
-	cbuf.InsertText(cmd)
+	cmdBuf.InsertText(cmd)
 }
