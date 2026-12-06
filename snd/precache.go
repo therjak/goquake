@@ -1,10 +1,10 @@
 package snd
 
 import (
-	"goquake/math/vec"
 	"runtime"
+	"uuid"
 
-	"github.com/google/uuid"
+	"goquake/math/vec"
 )
 
 type SoundPrecache struct {
@@ -18,7 +18,7 @@ func (sys *SndSys) NewPrecache(snds ...Sound) *SoundPrecache {
 	}
 	s := &SoundPrecache{
 		sys: sys,
-		id:  uuid.Must(uuid.NewV7()),
+		id:  uuid.NewV7(),
 	}
 	sys.addCache <- cacheRequest{
 		id:   s.id,

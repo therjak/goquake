@@ -4,7 +4,6 @@ require (
 	github.com/chewxy/math32 v1.12.0
 	github.com/ebitengine/oto/v3 v3.5.1
 	github.com/go-gl/gl v0.0.0-20231021071112-07e5d0ea2e71
-	github.com/google/uuid v1.6.0
 	github.com/gopxl/beep/v2 v2.1.1
 	github.com/gopxl/mainthread/v2 v2.1.1
 	github.com/veandco/go-sdl2 v0.4.40
@@ -18,4 +17,4 @@ require (
 	golang.org/x/sys v0.47.0 // indirect
 )
 
-go 1.26
+go 1.27

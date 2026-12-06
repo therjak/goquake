@@ -5,11 +5,11 @@ package snd
 import (
 	"log"
 	"path/filepath"
+	"uuid"
 
 	"goquake/math/vec"
 	"goquake/snd/speaker"
 
-	"github.com/google/uuid"
 	"github.com/gopxl/beep/v2"
 )
 
