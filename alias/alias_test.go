@@ -3,7 +3,6 @@
 package alias
 
 import (
-	"fmt"
 	"goquake/cbuf"
 	"goquake/cmd"
 	"goquake/conlog"
@@ -52,11 +51,11 @@ func TestExecuteAlias(t *testing.T) {
 }
 
 func TestPrintAlias(t *testing.T) {
-	var pfout string
-	pf := func(s string, a ...any) {
-		pfout += fmt.Sprintf(s, a...)
-	}
-	conlog.SetPrintf(pf)
+	buf := conlog.NewBuffer(16)
+	orig := conlog.Default()
+	conlog.SetDefault(buf)
+	t.Cleanup(func() { conlog.SetDefault(orig) })
+
 	al := New()
 	cmds := cmd.New()
 	if err := al.Commands(cmds); err != nil {
@@ -72,13 +71,13 @@ func TestPrintAlias(t *testing.T) {
 	cb.Execute()
 	cb.AddText("alias")
 	cb.Execute()
-	if pfout != "  hello: world\n1 alias command(s)\n" {
-		t.Errorf("%q", pfout)
+	if got := string(buf.Dump()); got != "  hello: world\n1 alias command(s)\n" {
+		t.Errorf("%q", got)
 	}
-	pfout = ""
+	buf.Clear()
 	cb.AddText("alias hello")
 	cb.Execute()
-	if pfout != "  hello: world\n" {
-		t.Errorf("%q", pfout)
+	if got := string(buf.Dump()); got != "  hello: world\n" {
+		t.Errorf("%q", got)
 	}
 }

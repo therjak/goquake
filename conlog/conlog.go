@@ -8,9 +8,8 @@ import (
 )
 
 var (
-	defaultBuf   atomic.Pointer[Buffer]
-	mirrorFn     atomic.Pointer[func(string)]
-	customPrintf atomic.Pointer[func(string, ...any)]
+	defaultBuf atomic.Pointer[Buffer]
+	mirrorFn   atomic.Pointer[func(string)]
 )
 
 func init() {
@@ -42,24 +41,8 @@ func SetMirror(fn func(string)) {
 	mirrorFn.Store(&fn)
 }
 
-// SetPrintf overrides Printf and Print with a custom handler.
-// Passing nil clears the override and restores routing to Default().
-//
-// Deprecated: prefer SetDefault and SetMirror.
-func SetPrintf(f func(string, ...any)) {
-	if f == nil {
-		customPrintf.Store(nil)
-		return
-	}
-	customPrintf.Store(&f)
-}
-
 // Print writes txt to the default console buffer (and mirror, if configured).
 func Print(txt string) {
-	if fp := customPrintf.Load(); fp != nil {
-		(*fp)("%s", txt)
-		return
-	}
 	if mp := mirrorFn.Load(); mp != nil {
 		(*mp)(txt)
 	}
@@ -69,9 +52,5 @@ func Print(txt string) {
 // Printf formats according to a format specifier and writes to the default
 // console buffer (and mirror, if configured).
 func Printf(format string, v ...any) {
-	if fp := customPrintf.Load(); fp != nil {
-		(*fp)(format, v...)
-		return
-	}
 	Print(fmt.Sprintf(format, v...))
 }
