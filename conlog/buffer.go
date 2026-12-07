@@ -26,6 +26,7 @@ type Buffer struct {
 	lines     []line
 	head      int
 	maxLines  int
+	version   atomic.Uint64
 	talkSound atomic.Bool
 	now       func() time.Time
 }
@@ -121,6 +122,7 @@ func (b *Buffer) Print(txt string) {
 		for _, p := range parts {
 			b.appendLine(line{text: p, time: now})
 		}
+		b.version.Add(1)
 		return
 	}
 
@@ -129,6 +131,7 @@ func (b *Buffer) Print(txt string) {
 	for _, p := range parts[1:] {
 		b.appendLine(line{text: p, time: now})
 	}
+	b.version.Add(1)
 }
 
 func splitLinesKeepNewline(txt string) []string {
@@ -167,6 +170,13 @@ func (b *Buffer) Clear() {
 	clear(b.lines)
 	b.lines = b.lines[:0]
 	b.head = 0
+	b.version.Add(1)
+}
+
+// Version returns a monotonically increasing counter that changes whenever
+// the buffer's lines are modified (by Print/Printf/Write or Clear).
+func (b *Buffer) Version() uint64 {
+	return b.version.Load()
 }
 
 // ClearNotify marks all currently stored lines as already notified so they
@@ -185,18 +195,26 @@ func (b *Buffer) ClearNotify() {
 
 // Lines returns a copy of all stored lines in chronological order (oldest first).
 func (b *Buffer) Lines() []string {
+	lines, _ := b.LinesWithVersion()
+	return lines
+}
+
+// LinesWithVersion atomically returns a copy of all stored lines (oldest first)
+// along with the buffer's current modification version.
+func (b *Buffer) LinesWithVersion() ([]string, uint64) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 
+	ver := b.version.Load()
 	n := len(b.lines)
 	if n == 0 {
-		return nil
+		return nil, ver
 	}
 	out := make([]string, n)
 	for i := range n {
 		out[i] = b.at(i).text
 	}
-	return out
+	return out, ver
 }
 
 // Tail returns up to count lines ending at (Len() - offsetFromEnd), in

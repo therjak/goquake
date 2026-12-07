@@ -223,6 +223,33 @@ func TestBufferDump(t *testing.T) {
 	}
 }
 
+func TestBufferVersion(t *testing.T) {
+	b := NewBuffer(16)
+	v0 := b.Version()
+
+	b.Print("")
+	if b.Version() != v0 {
+		t.Fatalf("empty Print should not change version")
+	}
+
+	b.Print("hello")
+	v1 := b.Version()
+	if v1 <= v0 {
+		t.Fatalf("expected version to increase after Print: v0=%d v1=%d", v0, v1)
+	}
+
+	lines, vSnap := b.LinesWithVersion()
+	if vSnap != v1 || !reflect.DeepEqual(lines, []string{"hello"}) {
+		t.Fatalf("LinesWithVersion() = (%q, %d), want ([hello], %d)", lines, vSnap, v1)
+	}
+
+	b.Clear()
+	v2 := b.Version()
+	if v2 <= v1 {
+		t.Fatalf("expected version to increase after Clear: v1=%d v2=%d", v1, v2)
+	}
+}
+
 func TestBufferConcurrentAccess(t *testing.T) {
 	b := NewBuffer(64)
 

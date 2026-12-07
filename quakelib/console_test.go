@@ -132,3 +132,106 @@ func TestConsoleCenterPrint(t *testing.T) {
 		t.Errorf("expected duplicate CenterPrint to be ignored, got %d lines", c.buf.Len())
 	}
 }
+
+func TestWrapLines(t *testing.T) {
+	tests := []struct {
+		name  string
+		lines []string
+		width int
+		want  []string
+	}{
+		{
+			name:  "empty input",
+			lines: nil,
+			width: 10,
+			want:  []string{},
+		},
+		{
+			name:  "short lines and blank line",
+			lines: []string{"abc\n", "\n", "def"},
+			width: 10,
+			want:  []string{"abc", "", "def"},
+		},
+		{
+			name:  "exact width no extra empty line",
+			lines: []string{"12345\n", "1234567890\n"},
+			width: 5,
+			want:  []string{"12345", "12345", "67890"},
+		},
+		{
+			name:  "long line wraps into chunks",
+			lines: []string{"abcdefghijkl\n"},
+			width: 5,
+			want:  []string{"abcde", "fghij", "kl"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := wrapLines(tc.lines, tc.width)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("wrapLines(%q, %d) = %q, want %q", tc.lines, tc.width, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestConsoleReflowOnResize(t *testing.T) {
+	c := &qconsole{
+		buf:          conlog.NewBuffer(16),
+		initialized:  true,
+		width:        80, // (80/8)-2 = 8 chars
+		lineWidth:    8,
+		visibleLines: 32, // 4 rows
+	}
+
+	c.Print("1234567890ab\n") // 12 chars -> 2 lines at width 8
+	got := c.ensureWrapped()
+	want := []string{"12345678", "90ab"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("at width 8: got %q, want %q", got, want)
+	}
+
+	// Narrow to 4 chars: (48/8)-2 = 4 -> 3 wrapped lines
+	c.width = 48
+	c.backScroll = 1
+	c.CheckResize()
+	if c.lineWidth != 4 {
+		t.Fatalf("expected lineWidth=4, got %d", c.lineWidth)
+	}
+	if c.backScroll != 0 {
+		t.Fatalf("expected backScroll reset to 0 on resize, got %d", c.backScroll)
+	}
+	got = c.ensureWrapped()
+	want = []string{"1234", "5678", "90ab"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("at width 4: got %q, want %q", got, want)
+	}
+	if maxScroll := c.maxBackScroll(); maxScroll != 1 {
+		// 3 wrapped lines - (32/8) + 2 = 3 - 4 + 2 = 1
+		t.Fatalf("maxBackScroll() = %d, want 1", maxScroll)
+	}
+
+	// Widen to 16 chars: (144/8)-2 = 16 -> reflows back to 1 line
+	c.width = 144
+	c.CheckResize()
+	got = c.ensureWrapped()
+	want = []string{"1234567890ab"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("at width 16: got %q, want %q", got, want)
+	}
+
+	// Appending more text invalidates the cache automatically
+	c.Print("next\n")
+	got = c.ensureWrapped()
+	want = []string{"1234567890ab", "next"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("after append: got %q, want %q", got, want)
+	}
+
+	// Clearing invalidates the cache automatically
+	c.Clear()
+	if got := c.ensureWrapped(); len(got) != 0 {
+		t.Fatalf("after Clear: expected empty wrapped lines, got %q", got)
+	}
+}

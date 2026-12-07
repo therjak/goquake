@@ -28,6 +28,10 @@ const (
 
 type qconsole struct {
 	buf              *conlog.Buffer
+	wrapped          []string
+	wrappedBuf       *conlog.Buffer
+	wrappedWidth     int
+	wrappedVersion   uint64
 	lastCenter       string // just a temporary to prevent double print
 	backScroll       int    // lines up from bottom to display
 	width            int    // pixels
@@ -44,6 +48,48 @@ func (c *qconsole) buffer() *conlog.Buffer {
 		return c.buf
 	}
 	return conlog.Default()
+}
+
+func (c *qconsole) effectiveLineWidth() int {
+	if c.lineWidth > 0 {
+		return c.lineWidth
+	}
+	return 38
+}
+
+func wrapLines(lines []string, width int) []string {
+	if width <= 0 {
+		width = 38
+	}
+	out := make([]string, 0, len(lines))
+	for _, s := range lines {
+		s = strings.TrimSuffix(s, "\n")
+		if len(s) == 0 {
+			out = append(out, "")
+			continue
+		}
+		for len(s) > width {
+			out = append(out, s[:width])
+			s = s[width:]
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func (c *qconsole) ensureWrapped() []string {
+	buf := c.buffer()
+	w := c.effectiveLineWidth()
+	v := buf.Version()
+	if c.wrappedBuf == buf && c.wrappedWidth == w && c.wrappedVersion == v && c.wrapped != nil {
+		return c.wrapped
+	}
+	lines, ver := buf.LinesWithVersion()
+	c.wrapped = wrapLines(lines, w)
+	c.wrappedBuf = buf
+	c.wrappedWidth = w
+	c.wrappedVersion = ver
+	return c.wrapped
 }
 
 func (c *qconsole) Height() int {
@@ -83,12 +129,11 @@ func (c *qconsole) UpdateSize(width, height int) {
 // produce new line breaks in case of a new width
 func (c *qconsole) CheckResize() {
 	w := (c.width / 8) - 2
-	if w == c.lineWidth { // ConsoleWidth
+	if w < 1 || w == c.lineWidth { // ConsoleWidth
 		return
 	}
 	c.lineWidth = w
-	// do the reflow
-	// TODO
+	c.wrapped = nil
 
 	c.ClearNotify()
 	c.backScroll = 0
@@ -138,8 +183,7 @@ func (c *qconsole) scrollStep(page bool) int {
 }
 
 func (c *qconsole) maxBackScroll() int {
-	// TODO(therjak): this should use wrapped lines once reflow is implemented
-	max := c.buffer().Len() - (c.visibleLines / 8) + 2
+	max := len(c.ensureWrapped()) - (c.visibleLines / 8) + 2
 	if max < 0 {
 		return 0
 	}
@@ -297,7 +341,11 @@ func (c *qconsole) DrawNotify() {
 	qCanvas.Set(CANVAS_CONSOLE)
 	y := c.height
 	maxAge := time.Duration(float64(cvars.ConsoleNotifyTime.Value()) * float64(time.Second))
-	lines := c.buffer().NotifyLines(maxNotifyLines, maxAge)
+	raw := c.buffer().NotifyLines(maxNotifyLines, maxAge)
+	lines := wrapLines(raw, c.effectiveLineWidth())
+	if len(lines) > maxNotifyLines {
+		lines = lines[len(lines)-maxNotifyLines:]
+	}
 	for _, line := range lines {
 		DrawStringWhite(8, y, line)
 		y += 8
@@ -308,8 +356,6 @@ func (c *qconsole) DrawNotify() {
 }
 
 func (c *qconsole) Draw(lines int) {
-	// TODO(therjak): add line break functionality and respect '\n'
-	// i.a. do not draw raw lines but a wrapped version
 	if lines <= 0 {
 		return
 	}
@@ -325,8 +371,16 @@ func (c *qconsole) Draw(lines int) {
 	if c.backScroll != 0 {
 		sb = 2
 	}
+	wrapped := c.ensureWrapped()
 	want := rows - sb
-	visible := c.buffer().Tail(sb+c.backScroll, want)
+	var visible []string
+	if want > 0 {
+		end := len(wrapped) - (sb + c.backScroll)
+		if end > 0 {
+			start := max(0, end-want)
+			visible = wrapped[start:end]
+		}
+	}
 	if pad := want - len(visible); pad > 0 {
 		y += pad * 8
 	}
