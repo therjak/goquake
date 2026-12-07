@@ -67,11 +67,34 @@ func TestConsoleCenterPrintHelper(t *testing.T) {
 
 	c.Clear()
 
-	// 2. Text containing escaped \n (rendered as "\\n")
-	c.centerPrint("abc\\ndef")
+	// 2. Multi-line text separated by '\n'
+	c.centerPrint("abc\ndef")
 	expected2 := []string{"                  abc\n", "                  def\n"}
 	if got := c.buf.Lines(); !reflect.DeepEqual(got, expected2) {
 		t.Errorf("expected %q, got %q", expected2, got)
+	}
+
+	c.Clear()
+
+	// 3. Mix of line >= width and short line: long line must print only that line, not whole txt
+	longLine := "0123456789012345678901234567890123456789" // len 40 == w
+	c.centerPrint(longLine + "\nhi")
+	expected3 := []string{longLine + "\n", "                   hi\n"}
+	if got := c.buf.Lines(); !reflect.DeepEqual(got, expected3) {
+		t.Errorf("expected %q, got %q", expected3, got)
+	}
+}
+
+func TestConsolePrintBarNarrow(t *testing.T) {
+	c := &qconsole{
+		buf:         conlog.NewBuffer(16),
+		initialized: true,
+		lineWidth:   6,
+	}
+	c.printBar()
+	expected := []string{"\x1d\x1e\x1e\x1e\x1e\x1f\n"}
+	if got := c.buf.Lines(); !reflect.DeepEqual(got, expected) {
+		t.Errorf("expected %q, got %q", expected, got)
 	}
 }
 

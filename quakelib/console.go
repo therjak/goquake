@@ -259,7 +259,7 @@ const (
 
 func (c *qconsole) centerPrint(txt string) {
 	w := min(40, c.lineWidth)
-	parts := strings.SplitSeq(txt, "\\n")
+	parts := strings.SplitSeq(txt, "\n")
 	// Split removes the '\n' so we can not forget to add it again.
 	// Its probably ok to use Split and create new strings afterwards
 	// as we add whitespace in most cases. The special case where we
@@ -270,7 +270,7 @@ func (c *qconsole) centerPrint(txt string) {
 			wl := (w - l) / 2
 			c.Print(centerPrintWhitespace[:wl] + p + "\n")
 		} else {
-			c.Print(txt + "\n")
+			c.Print(p + "\n")
 		}
 	}
 }
