@@ -44,7 +44,7 @@ func printEntities(_ cbuf.Arguments) error {
 			conlog.Printf("EMPTY\n")
 			continue
 		}
-		n := e.Model.Name
+		n := e.Model.Name()
 		f := e.Frame
 		a := e.Angles
 		o := e.Origin
