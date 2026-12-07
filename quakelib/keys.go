@@ -53,7 +53,7 @@ func (k *qKeyInput) consoleKeyEvent(key kc.KeyCode) {
 		t := k.String() + "\n"
 		cmdBuf.AddText(t)
 		history.Add(k.String()) // do not duplicate the '\n'
-		conlog.Printf(t)
+		conlog.Print(t)
 		k.buf = make([]byte, 0, 40)
 		k.cursorXPos = 0
 	case kc.TAB:

@@ -1241,7 +1241,7 @@ func tracePosition(args cbuf.Arguments) error {
 	if w.EndPos.Length() == 0 {
 		conlog.Printf("Tracepos: trace didn't hit anything\n")
 	} else {
-		conlog.Printf("Tracepos: (%d %d %d)\n", w.EndPos[0], w.EndPos[1], w.EndPos[2])
+		conlog.Printf("Tracepos: (%d %d %d)\n", int(w.EndPos[0]), int(w.EndPos[1]), int(w.EndPos[2]))
 	}
 	return nil
 }
@@ -1427,7 +1427,7 @@ func clientRecordDemo(a cbuf.Arguments) error {
 	track := -1
 	if len(args) == 3 {
 		track = args[2].Int()
-		conlog.Printf("Forcing CD track to %i\n", track)
+		conlog.Printf("Forcing CD track to %d\n", track)
 	}
 	if len(args) > 1 {
 		// THERJAK: this should be the same as
@@ -1442,7 +1442,7 @@ func clientRecordDemo(a cbuf.Arguments) error {
 	}
 	err := cls.createDemoFile(args[0].String(), track)
 	if err != nil {
-		conlog.Printf(err.Error())
+		conlog.Print(err.Error())
 		return nil
 	}
 	if len(args) == 1 && cls.state == ca_connected {
