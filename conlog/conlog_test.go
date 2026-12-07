@@ -3,7 +3,6 @@
 package conlog
 
 import (
-	"fmt"
 	"reflect"
 	"sync"
 	"testing"
@@ -14,12 +13,10 @@ func TestDefaultPrintAndPrintf(t *testing.T) {
 	t.Cleanup(func() {
 		SetDefault(orig)
 		SetMirror(nil)
-		SetPrintf(nil)
 	})
 
 	buf := NewBuffer(16)
 	SetDefault(buf)
-	SetPrintf(nil)
 
 	Print("hello ")
 	Printf("%s %d\n", "world", 1)
@@ -45,12 +42,10 @@ func TestMirror(t *testing.T) {
 	t.Cleanup(func() {
 		SetDefault(orig)
 		SetMirror(nil)
-		SetPrintf(nil)
 	})
 
 	buf := NewBuffer(16)
 	SetDefault(buf)
-	SetPrintf(nil)
 
 	var mirrored []string
 	SetMirror(func(s string) {
@@ -75,47 +70,11 @@ func TestMirror(t *testing.T) {
 	}
 }
 
-func TestSetPrintfCompatibilityAndNilSafety(t *testing.T) {
-	orig := Default()
-	t.Cleanup(func() {
-		SetDefault(orig)
-		SetMirror(nil)
-		SetPrintf(nil)
-	})
-
-	buf := NewBuffer(16)
-	SetDefault(buf)
-
-	var captured []string
-	SetPrintf(func(format string, v ...any) {
-		captured = append(captured, fmt.Sprintf(format, v...))
-	})
-
-	Printf("via custom %d\n", 1)
-	Print("via print\n")
-
-	want := []string{"via custom 1\n", "via print\n"}
-	if !reflect.DeepEqual(captured, want) {
-		t.Fatalf("captured = %q, want %q", captured, want)
-	}
-	if buf.Len() != 0 {
-		t.Fatalf("expected default buffer untouched while SetPrintf active, got %d", buf.Len())
-	}
-
-	// Clearing with nil must restore routing to Default() without panicking.
-	SetPrintf(nil)
-	Printf("back to default\n")
-	if got := buf.Lines(); !reflect.DeepEqual(got, []string{"back to default\n"}) {
-		t.Fatalf("got %q, want [\"back to default\\n\"]", got)
-	}
-}
-
 func TestPackageLevelConcurrentAccess(t *testing.T) {
 	orig := Default()
 	t.Cleanup(func() {
 		SetDefault(orig)
 		SetMirror(nil)
-		SetPrintf(nil)
 	})
 
 	var wg sync.WaitGroup
@@ -140,11 +99,6 @@ func TestPackageLevelConcurrentAccess(t *testing.T) {
 			} else {
 				SetDefault(nil)
 				SetMirror(nil)
-			}
-			if i%5 == 0 {
-				SetPrintf(func(string, ...any) {})
-			} else {
-				SetPrintf(nil)
 			}
 		}
 	}()

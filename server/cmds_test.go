@@ -4,7 +4,6 @@ package server
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 
@@ -92,11 +91,10 @@ func TestServerFramePropagatesCommandError(t *testing.T) {
 }
 
 func TestServerChangelevelMissingMapNonFatal(t *testing.T) {
-	var logged strings.Builder
-	conlog.SetPrintf(func(format string, v ...any) {
-		fmt.Fprintf(&logged, format, v...)
-	})
-	defer conlog.SetPrintf(nil)
+	buf := conlog.NewBuffer(16)
+	orig := conlog.Default()
+	conlog.SetDefault(buf)
+	t.Cleanup(func() { conlog.SetDefault(orig) })
 
 	cv := cvars.New()
 	s := NewServer(cv)
@@ -105,17 +103,16 @@ func TestServerChangelevelMissingMapNonFatal(t *testing.T) {
 	if err := s.cbuf.Execute(); err != nil {
 		t.Errorf("Execute() err = %v, want nil for missing map", err)
 	}
-	if !strings.Contains(logged.String(), "cannot find map nonexistent_map_xyz") {
-		t.Errorf("logged = %q, want message about missing map", logged.String())
+	if logged := string(buf.Dump()); !strings.Contains(logged, "cannot find map nonexistent_map_xyz") {
+		t.Errorf("logged = %q, want message about missing map", logged)
 	}
 }
 
 func TestVMChangelevelMissingMapDoesNotSetIssued(t *testing.T) {
-	var logged strings.Builder
-	conlog.SetPrintf(func(format string, v ...any) {
-		fmt.Fprintf(&logged, format, v...)
-	})
-	defer conlog.SetPrintf(nil)
+	buf := conlog.NewBuffer(16)
+	orig := conlog.Default()
+	conlog.SetDefault(buf)
+	t.Cleanup(func() { conlog.SetDefault(orig) })
 
 	cv := cvars.New()
 	s := NewServer(cv)
@@ -126,8 +123,8 @@ func TestVMChangelevelMissingMapDoesNotSetIssued(t *testing.T) {
 	if got := s.cbuf.Buf(); got != "" {
 		t.Errorf("s.cbuf.Buf() = %q, want empty", got)
 	}
-	if !strings.Contains(logged.String(), "cannot find map nonexistent_map_xyz") {
-		t.Errorf("logged = %q, want message about missing map", logged.String())
+	if logged := string(buf.Dump()); !strings.Contains(logged, "cannot find map nonexistent_map_xyz") {
+		t.Errorf("logged = %q, want message about missing map", logged)
 	}
 }
 
