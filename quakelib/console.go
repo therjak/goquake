@@ -23,26 +23,27 @@ import (
 )
 
 const (
-	CON_TEXTSIZE = 65536
-	CON_MINSIZE  = 16384
+	maxNotifyLines = 4
 )
 
 type qconsole struct {
-	times            [4]time.Time
+	buf              *conlog.Buffer
 	lastCenter       string // just a temporary to prevent double print
-	text             []byte
-	origText         []string
-	backScroll       int // lines up from bottom to display
-	totalLines       int // total lines in console scrollback
-	current          int // where next message will be printed
-	x                int // offset in current line for next print
-	width            int // pixels
-	height           int // pixels
-	lineWidth        int // characters
-	visibleLines     int // con_vislines
+	backScroll       int    // lines up from bottom to display
+	width            int    // pixels
+	height           int    // pixels
+	lineWidth        int    // characters
+	visibleLines     int    // con_vislines
 	chatTeam         bool
 	initialized      bool
 	forceDuplication bool // because no entities to refresh
+}
+
+func (c *qconsole) buffer() *conlog.Buffer {
+	if c.buf != nil {
+		return c.buf
+	}
+	return conlog.Default()
 }
 
 func (c *qconsole) Height() int {
@@ -137,8 +138,8 @@ func (c *qconsole) scrollStep(page bool) int {
 }
 
 func (c *qconsole) maxBackScroll() int {
-	// TODO(therjak): this should not be origText
-	max := len(c.origText) - (c.visibleLines / 8) + 2
+	// TODO(therjak): this should use wrapped lines once reflow is implemented
+	max := c.buffer().Len() - (c.visibleLines / 8) + 2
 	if max < 0 {
 		return 0
 	}
@@ -200,11 +201,7 @@ func (c *qconsole) dump() {
 		conlog.Printf("Could not create directory")
 		return
 	}
-	s := strings.Join(c.origText, "")
-	b := []byte(s)
-	for i := range b {
-		b[i] &= 0x7f
-	}
+	b := c.buffer().Dump()
 	err = os.WriteFile(fn, b, os.ModePerm)
 	if err != nil {
 		conlog.Printf("ERROR: couln't write file %s.\n", fn)
@@ -214,27 +211,22 @@ func (c *qconsole) dump() {
 }
 
 func (c *qconsole) Clear() {
-	c.text = []byte{}
-	c.origText = []string{}
+	c.buffer().Clear()
 	c.backScroll = 0
 }
 
-func (q *qconsole) ClearNotify() {
-	q.times = [4]time.Time{}
+func (c *qconsole) ClearNotify() {
+	c.buffer().ClearNotify()
 }
 
 // Con_MessageMode_f and Con_MessageMode2_f
-func (q *qconsole) messageMode(team bool) {
+func (c *qconsole) messageMode(team bool) {
 	if cls.state != ca_connected || cls.demoPlayback {
 		return
 	}
-	q.chatTeam = team
+	c.chatTeam = team
 	keyDestination = keys.Message
 }
-
-var (
-	printRecursionProtection = false
-)
 
 func (c *qconsole) Printf(format string, v ...any) {
 	c.Print(fmt.Sprintf(format, v...))
@@ -292,26 +284,23 @@ func (c *qconsole) Print(txt string) {
 		return
 	}
 
-	c.print(txt)
+	c.buffer().Print(txt)
+}
+
+func (c *qconsole) PlayPendingSounds() {
+	if c.buffer().ConsumeTalkSound() {
+		localSound(lsTalk)
+	}
 }
 
 func (c *qconsole) DrawNotify() {
 	qCanvas.Set(CANVAS_CONSOLE)
 	y := c.height
-	lines := 0
-	delta := float64(cvars.ConsoleNotifyTime.Value()) // #sec to display
-	for _, t := range c.times {
-		diff := time.Since(t).Seconds()
-		if diff < delta {
-			lines++
-		}
-	}
-
-	l := len(c.origText)
-	for lines > 0 {
-		DrawStringWhite(8, y, c.origText[l-lines])
+	maxAge := time.Duration(float64(cvars.ConsoleNotifyTime.Value()) * float64(time.Second))
+	lines := c.buffer().NotifyLines(maxNotifyLines, maxAge)
+	for _, line := range lines {
+		DrawStringWhite(8, y, line)
 		y += 8
-		lines--
 		screen.tileClearUpdates = 0
 	}
 
@@ -320,7 +309,7 @@ func (c *qconsole) DrawNotify() {
 
 func (c *qconsole) Draw(lines int) {
 	// TODO(therjak): add line break functionality and respect '\n'
-	// i.a. do not draw origText but a derived version
+	// i.a. do not draw raw lines but a wrapped version
 	if lines <= 0 {
 		return
 	}
@@ -336,16 +325,13 @@ func (c *qconsole) Draw(lines int) {
 	if c.backScroll != 0 {
 		sb = 2
 	}
-	//for i := c.current - rows + 1; i <= c.current-sb; i++ {
-	for i := len(c.origText) - rows; i < len(c.origText)-sb; i++ {
-		j := i - c.backScroll
-		if j < 0 {
-			y += 8
-			continue
-			//j = 0
-		}
-		// draw the actual text
-		DrawStringWhite(8, y, c.origText[j])
+	want := rows - sb
+	visible := c.buffer().Tail(sb+c.backScroll, want)
+	if pad := want - len(visible); pad > 0 {
+		y += pad * 8
+	}
+	for _, line := range visible {
+		DrawStringWhite(8, y, line)
 		y += 8
 	}
 	if c.backScroll != 0 {
@@ -376,73 +362,10 @@ func (c *qconsole) drawInput() {
 	DrawPicture(8+keyInput.cursorXPos*8, c.height-16, keyInput.Cursor())
 }
 
-// Con_Print
-func (q *qconsole) print(txt string) {
-	if len(txt) < 1 {
-		return
-	}
-	switch txt[0] {
-	case 1:
-		localSound(lsTalk)
-		fallthrough
-	case 2:
-		// make the string copper color
-		b := []byte(txt[1:])
-		for i := range b {
-			if b[i] != '\n' {
-				b[i] = b[i] | 128
-			}
-		}
-		txt = string(b)
-	}
-
-	var a []string
-	for {
-		// TODO(therjak): why do we need to check for \r?
-		// if yes, change to IndexAny(txt, "\n\r")
-		m := strings.Index(txt, "\n")
-		if m < 0 {
-			break
-		}
-		a = append(a, txt[:m+1]) // Dropping the '\n' would break the code below
-		txt = txt[m+1:]
-	}
-	if len(txt) > 0 {
-		a = append(a, txt)
-	}
-
-	times := 0
-	// FIXME(therjak): We are only allowed to make a line break if we find
-	// a '\n'. Otherwise we break text output originating from the vm.
-	// This also means we need to verify we did not remove a '\n' in
-	// conlog.Print
-	ol := len(q.origText)
-	if ol == 0 || strings.HasSuffix(q.origText[ol-1], "\n") {
-		q.origText = append(q.origText, a...)
-		times = len(a)
-	} else {
-		q.origText[ol-1] = q.origText[ol-1] + a[0]
-		q.origText = append(q.origText, a[1:]...)
-		times = len(a[1:]) // only add a time if actually a new line was added
-	}
-
-	t := time.Now()
-	newTimes := q.times[:]
-	for i := 0; i < times; i++ {
-		newTimes = append(newTimes, t)
-	}
-	copy(q.times[:], newTimes[len(newTimes)-4:])
-}
-
-// do not use. use conlog.Printf
-func conPrintf(format string, v ...any) {
-	s := fmt.Sprintf(format, v...)
-	log.Print(s)
-	console.Print(s)
-}
-
 func init() {
-	conlog.SetPrintf(conPrintf)
+	conlog.SetMirror(func(s string) {
+		log.Print(s)
+	})
 }
 
 const (
@@ -452,12 +375,12 @@ const (
 
 func (c *qconsole) printBar() {
 	// TODO(therjak): we need a conlog.PrintBar
-	if c.lineWidth >= len(quakeBar) {
+	if c.lineWidth >= len(quakeBar)-1 {
 		c.Print(quakeBar)
 	} else {
 		var b strings.Builder
 		b.WriteByte('\x1d')
-		for i := 2; i < console.lineWidth; i++ {
+		for i := 2; i < c.lineWidth; i++ {
 			b.WriteByte('\x1e')
 		}
 		b.WriteByte('\x1f')
