@@ -166,6 +166,7 @@ func (scr *qScreen) tileClear() {
 
 func (scr *qScreen) setupToDrawConsole() {
 	console.CheckResize()
+	console.PlayPendingSounds()
 	if scr.loading {
 		return
 	}
