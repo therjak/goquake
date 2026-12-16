@@ -5,12 +5,12 @@ package server
 import (
 	"log"
 	"runtime/debug"
+	"time"
 
 	cmdl "goquake/commandline"
 	"goquake/conlog"
 	"goquake/cvar"
 	"goquake/cvars"
-	"goquake/math"
 )
 
 func HostInit() {
@@ -41,32 +41,57 @@ func HostInit() {
 	}
 }
 
-func init() {
-	cvars.Coop.SetCallback(func(cv *cvar.Cvar) {
-		conlog.Printf("Changed coop: %v\n", cv.Bool())
-		if cv.Bool() {
-			cvars.DeathMatch.SetByString("0")
-		}
-	})
-	cvars.DeathMatch.SetCallback(func(cv *cvar.Cvar) {
-		conlog.Printf("Changed deathmatch: %v\n", cv.Bool())
-		if cv.Bool() {
-			cvars.Coop.SetByString("0")
-		}
-	})
+type frameProfile struct {
+	server              *Server
+	frameCountStartTime time.Time
+	start               func()
+	end                 func()
+	frameCount          int
+}
 
-	cvars.MaxEdicts.SetCallback(func(cv *cvar.Cvar) {
-		v := int(cv.Value())
-		c := math.Clamp(MIN_EDICTS, v, MAX_EDICTS)
-		if v != c {
-			cv.SetValue(float32(c))
+func newFrameProfile(s *Server) *frameProfile {
+	p := &frameProfile{
+		server: s,
+	}
+	f := func(profile bool) {
+		if profile {
+			p.start = p.startFunc
+			p.end = p.endFunc
 		} else {
-			conlog.Printf("Changes to max_edicts will not take effect until the next time a map is loaded.\n")
+			p.start = func() {}
+			p.end = func() {}
 		}
+	}
+	f(cvars.ServerProfile.Bool())
+	cvars.ServerProfile.SetCallback(func(cv *cvar.Cvar) {
+		f(cv.Bool())
 	})
+	return p
+}
+
+func (p *frameProfile) startFunc() {
+	if p.frameCount == 0 {
+		p.frameCountStartTime = time.Now()
+	}
+}
+
+func (p *frameProfile) endFunc() {
+	p.frameCount++
+	if p.frameCount < 1000 {
+		return
+	}
+
+	end := time.Now()
+	div := end.Sub(p.frameCountStartTime)
+	p.frameCount = 0
+
+	conlog.Printf("serverprofile: %2d clients %v\n", p.server.ActiveClients(), div.String())
 }
 
 func (s *Server) ServerFrame() error {
+	s.profile.start()
+	defer s.profile.end()
+
 	s.drainCommands()
 	if err := s.cbuf.Execute(); err != nil {
 		return err
