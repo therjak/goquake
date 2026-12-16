@@ -259,7 +259,7 @@ func (sc *SVClient) Think(ev *progs.EntVars, time float32, s *Server) {
 
 	// show 1/3 the pitch angle and all the roll angle
 	vAngle := vec.Add(vec.VFromA(ev.VAngle), vec.VFromA(ev.PunchAngle))
-	angles[2] = cvars.CalcRoll(angles, vec.VFromA(ev.Velocity)) * 4 // ROLL
+	angles[2] = vec.CalcRoll(angles, vec.VFromA(ev.Velocity), 2.0, 200.0) * 4 // ROLL
 	if ev.FixAngle == 0 {
 		angles[0] = -vAngle[0] / 3 // PITCH
 		angles[1] = vAngle[1]      // YAW
