@@ -15,7 +15,6 @@ import (
 	"goquake/cbuf"
 	cmdl "goquake/commandline"
 	"goquake/conlog"
-	"goquake/cvar"
 	"goquake/cvars"
 	"goquake/filesystem"
 	"goquake/gametime"
@@ -210,7 +209,6 @@ func runWindow() {
 
 type runner struct {
 	handleWindow func()
-	m            *measure
 }
 
 func newRunner(dedicated bool) *runner {
@@ -218,12 +216,10 @@ func newRunner(dedicated bool) *runner {
 	case true:
 		return &runner{
 			handleWindow: func() {},
-			m:            newMeasure(),
 		}
 	default:
 		return &runner{
 			handleWindow: runWindow,
-			m:            newMeasure(),
 		}
 	}
 }
@@ -248,9 +244,7 @@ func (r *runner) run() {
 }
 
 func (r *runner) frame() {
-	r.m.startMeasure()
 	executeFrame()
-	r.m.endMeasure()
 }
 
 var (
@@ -369,52 +363,6 @@ func executeFrame() {
 
 	// this is for demo syncing
 	host.FrameIncrease()
-}
-
-type measure struct {
-	frameCountStartTime time.Time
-	startMeasure        func()
-	endMeasure          func()
-	frameCount          int
-}
-
-func newMeasure() *measure {
-	m := &measure{
-		frameCount: 0,
-	}
-	f := func(profile bool) {
-		if profile {
-			m.startMeasure = m.startMeasureFunc
-			m.endMeasure = m.endMeasureFunc
-		} else {
-			m.startMeasure = func() {}
-			m.endMeasure = func() {}
-		}
-	}
-	f(cvars.ServerProfile.Bool())
-	cvars.ServerProfile.SetCallback(func(cv *cvar.Cvar) {
-		f(cv.Bool())
-	})
-	return m
-}
-
-func (m *measure) startMeasureFunc() {
-	if m.frameCount == 0 {
-		m.frameCountStartTime = time.Now()
-	}
-}
-
-func (m *measure) endMeasureFunc() {
-	m.frameCount++
-	if m.frameCount < 1000 {
-		return
-	}
-
-	end := time.Now()
-	div := end.Sub(m.frameCountStartTime)
-	m.frameCount = 0
-
-	conlog.Printf("serverprofile: %2d clients %v\n", svTODO.ActiveClients(), div.String())
 }
 
 // Writes key bindings and archived cvars to config.cfg

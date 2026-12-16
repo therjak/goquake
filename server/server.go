@@ -15,6 +15,7 @@ import (
 	"goquake/cbuf"
 	"goquake/cmd"
 	cmdl "goquake/commandline"
+	"goquake/conlog"
 	"goquake/cvar"
 	"goquake/cvars"
 	"goquake/gametime"
@@ -130,6 +131,8 @@ type Server struct {
 
 	cmdMu    sync.Mutex
 	cmdQueue []string
+
+	profile *frameProfile
 }
 
 var (
@@ -151,6 +154,12 @@ func NewServer(cv *cvar.Cvars) *Server {
 		defaultProtocol: cmdl.Protocol(),
 	}
 	s.initCommands(cv)
+	s.profile = newFrameProfile(s)
+	s.initCallbacks()
+	return s
+}
+
+func (s *Server) initCallbacks() {
 	cvars.ServerGravity.SetCallback(s.notifyCallback)
 	cvars.ServerFriction.SetCallback(s.notifyCallback)
 	cvars.ServerMaxSpeed.SetCallback(s.notifyCallback)
@@ -158,7 +167,35 @@ func NewServer(cv *cvar.Cvars) *Server {
 	cvars.FragLimit.SetCallback(s.notifyCallback)
 	cvars.TeamPlay.SetCallback(s.notifyCallback)
 	cvars.NoExit.SetCallback(s.notifyCallback)
-	return s
+
+	cvars.Coop.SetCallback(func(cv *cvar.Cvar) {
+		conlog.Printf("Changed coop: %v\n", cv.Bool())
+		if cv.Bool() {
+			cvars.DeathMatch.SetByString("0")
+		}
+	})
+	cvars.DeathMatch.SetCallback(func(cv *cvar.Cvar) {
+		conlog.Printf("Changed deathmatch: %v\n", cv.Bool())
+		if cv.Bool() {
+			cvars.Coop.SetByString("0")
+		}
+	})
+	cvars.MaxEdicts.SetCallback(func(cv *cvar.Cvar) {
+		v := int(cv.Value())
+		c := math.Clamp(MIN_EDICTS, v, MAX_EDICTS)
+		if v != c {
+			cv.SetValue(float32(c))
+		} else {
+			conlog.Printf("Changes to max_edicts will not take effect until the next time a map is loaded.\n")
+		}
+	})
+	cvars.Skill.SetCallback(func(cv *cvar.Cvar) {
+		cs := float32(int(cv.Value() + 0.5))
+		cs = math.Clamp(0, cs, 3)
+		if cv.Value() != cs { // Break recursion
+			cv.SetValue(cs)
+		}
+	})
 }
 
 func (s *Server) Map() string {
@@ -970,17 +1007,6 @@ func (s *Server) WriteEntitiesToClient(clent int) {
 		}
 		svc.WriteEntityUpdate(eu, s.protocol, s.protocolFlags, &msgBuf)
 	}
-}
-
-func init() {
-	//if (Cvar_GetValue(&coop)) Cvar_Set("deathmatch", "0");
-	cvars.Skill.SetCallback(func(cv *cvar.Cvar) {
-		cs := float32(int(cv.Value() + 0.5))
-		cs = math.Clamp(0, cs, 3)
-		if cv.Value() != cs { // Break recursion
-			cv.SetValue(cs)
-		}
-	})
 }
 
 // Grabs the current state of each client for saving across the
