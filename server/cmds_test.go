@@ -5,6 +5,7 @@ package server
 import (
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"goquake/cbuf"
@@ -40,13 +41,24 @@ func TestServerCommandBuffer(t *testing.T) {
 
 func TestServerShutdownClearsCommandBuffer(t *testing.T) {
 	cv := cvars.New()
+	testVar := cvar.New("test_sv_shutdown", "0", cvar.NONE)
+	if err := cv.Add(testVar); err != nil {
+		t.Fatalf("cv.Add failed: %v", err)
+	}
 	s := NewServer(cv)
 	s.cbuf.AddText("wait\necho stale\n")
+	s.EnqueueCommand("test_sv_shutdown 42")
 	if err := s.Shutdown(); err != nil {
 		t.Fatalf("Shutdown failed: %v", err)
 	}
 	if got := s.cbuf.Buf(); got != "" {
 		t.Errorf("s.cbuf.Buf() = %q, want empty", got)
+	}
+	if err := s.ServerFrame(); err != nil {
+		t.Fatalf("ServerFrame() err = %v", err)
+	}
+	if got := testVar.String(); got != "0" {
+		t.Errorf("test_sv_shutdown = %q, want %q", got, "0")
 	}
 }
 
@@ -161,5 +173,71 @@ func TestServerProtocol(t *testing.T) {
 	}
 	if got := s.Protocol(); got != protocol.NetQuake {
 		t.Errorf("Protocol() after sv_protocol 15 = %d, want %d", got, protocol.NetQuake)
+	}
+}
+
+func TestServerEnqueueCommand(t *testing.T) {
+	cv := cvars.New()
+	testVar := cvar.New("test_sv_enqueued", "0", cvar.NONE)
+	if err := cv.Add(testVar); err != nil {
+		t.Fatalf("cv.Add failed: %v", err)
+	}
+
+	s := NewServer(cv)
+	s.EnqueueCommand("test_sv_enqueued 10")
+	s.EnqueueCommand("inc test_sv_enqueued 5\n")
+	s.EnqueueCommand("")
+
+	if err := s.ServerFrame(); err != nil {
+		t.Fatalf("ServerFrame() err = %v", err)
+	}
+	if got := testVar.String(); got != "15" {
+		t.Errorf("test_sv_enqueued = %q, want %q", got, "15")
+	}
+}
+
+func TestServerEnqueueCommandConcurrent(t *testing.T) {
+	cv := cvars.New()
+	counter := cvar.New("test_sv_concurrent", "0", cvar.NONE)
+	if err := cv.Add(counter); err != nil {
+		t.Fatalf("cv.Add failed: %v", err)
+	}
+
+	s := NewServer(cv)
+	const workers = 4
+	const perWorker = 25
+
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer wg.Done()
+			for j := 0; j < perWorker; j++ {
+				s.EnqueueCommand("inc test_sv_concurrent 1")
+			}
+		}()
+	}
+
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+
+	for {
+		select {
+		case <-done:
+			if err := s.ServerFrame(); err != nil {
+				t.Fatalf("final ServerFrame() err = %v", err)
+			}
+			if got := counter.Value(); got != workers*perWorker {
+				t.Errorf("test_sv_concurrent = %v, want %v", got, workers*perWorker)
+			}
+			return
+		default:
+			if err := s.ServerFrame(); err != nil {
+				t.Fatalf("ServerFrame() err = %v", err)
+			}
+		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"log"
 	"log/slog"
 	"runtime/debug"
+	"sync"
 	"time"
 
 	"goquake/alias"
@@ -126,6 +127,9 @@ type Server struct {
 	cbuf     cbuf.CommandBuffer
 	commands *cmd.Commands
 	aliases  *alias.Aliases
+
+	cmdMu    sync.Mutex
+	cmdQueue []string
 }
 
 var (
@@ -1191,6 +1195,7 @@ func (s *Server) SpawnServer(mapName string) error {
 
 // This only happens at the end of a game, not between levels
 func (s *Server) Shutdown() error {
+	s.clearCommands()
 	s.cbuf.Clear()
 	if !s.Active() {
 		return nil

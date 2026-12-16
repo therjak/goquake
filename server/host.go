@@ -67,6 +67,7 @@ func init() {
 }
 
 func (s *Server) ServerFrame() error {
+	s.drainCommands()
 	if err := s.cbuf.Execute(); err != nil {
 		return err
 	}

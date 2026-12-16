@@ -44,6 +44,42 @@ func (s *Server) initCommands(cv *cvar.Cvars) {
 	s.cbuf.SetCommandExecutors(executors)
 }
 
+// EnqueueCommand safely queues a command string from another goroutine
+// to be executed on the server's command buffer in ServerFrame.
+func (s *Server) EnqueueCommand(command string) {
+	if command == "" {
+		return
+	}
+	s.cmdMu.Lock()
+	s.cmdQueue = append(s.cmdQueue, command)
+	s.cmdMu.Unlock()
+}
+
+func (s *Server) drainCommands() {
+	s.cmdMu.Lock()
+	queued := s.cmdQueue
+	s.cmdQueue = nil
+	s.cmdMu.Unlock()
+
+	if len(queued) == 0 {
+		return
+	}
+	var b strings.Builder
+	for _, command := range queued {
+		b.WriteString(command)
+		if !strings.HasSuffix(command, "\n") {
+			b.WriteByte('\n')
+		}
+	}
+	s.cbuf.AddText(b.String())
+}
+
+func (s *Server) clearCommands() {
+	s.cmdMu.Lock()
+	s.cmdQueue = nil
+	s.cmdMu.Unlock()
+}
+
 func (s *Server) changelevelCmd(a cbuf.Arguments) error {
 	args := a.Args()[1:]
 	if len(args) != 1 {
