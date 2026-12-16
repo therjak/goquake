@@ -241,3 +241,23 @@ func TestServerEnqueueCommandConcurrent(t *testing.T) {
 		}
 	}
 }
+
+func TestServerCvarsIsolated(t *testing.T) {
+	s1 := NewServer(cvars.New())
+	s2 := NewServer(cvars.New())
+
+	if s1.cvars == nil || s1.cvars.registry == nil {
+		t.Fatal("s1.cvars not initialized")
+	}
+	if _, ok := (*s1.cvars.registry)["sv_gravity"]; !ok {
+		t.Fatal("sv_gravity missing from server cvar registry")
+	}
+	if _, ok := (*s1.cvars.registry)["registered"]; !ok {
+		t.Fatal("registered missing from server cvar registry")
+	}
+
+	s1.cvars.serverGravity.SetByString("200")
+	if got := s2.cvars.serverGravity.String(); got != "800" {
+		t.Errorf("s2 sv_gravity = %q, want %q", got, "800")
+	}
+}

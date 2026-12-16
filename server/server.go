@@ -128,6 +128,7 @@ type Server struct {
 	cbuf     cbuf.CommandBuffer
 	commands *cmd.Commands
 	aliases  *alias.Aliases
+	cvars    *serverCvars
 
 	cmdMu    sync.Mutex
 	cmdQueue []string
@@ -152,6 +153,7 @@ func NewServer(cv *cvar.Cvars) *Server {
 		vm:              NewVirtualMachine(cv),
 		rand:            rand.New(0),
 		defaultProtocol: cmdl.Protocol(),
+		cvars:           newServerCvars(),
 	}
 	s.initCommands(cv)
 	s.profile = newFrameProfile(s)
