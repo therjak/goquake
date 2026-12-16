@@ -104,3 +104,26 @@ func TestEqual(t *testing.T) {
 		t.Errorf("Vectors %v and %v are considered equal", v1, v2)
 	}
 }
+
+func TestCalcRoll(t *testing.T) {
+	angles := Vec3{0, 0, 0} // right vector is (0, -1, 0)
+	tests := []struct {
+		name      string
+		velocity  Vec3
+		rollAngle float32
+		rollSpeed float32
+		want      float32
+	}{
+		{"zero velocity", Vec3{0, 0, 0}, 2.0, 200.0, 0},
+		{"below roll speed positive", Vec3{0, -100, 0}, 2.0, 200.0, 1.0},
+		{"below roll speed negative", Vec3{0, 100, 0}, 2.0, 200.0, -1.0},
+		{"above roll speed positive", Vec3{0, -300, 0}, 2.0, 200.0, 2.0},
+		{"above roll speed negative", Vec3{0, 300, 0}, 2.0, 200.0, -2.0},
+	}
+	for _, tc := range tests {
+		got := CalcRoll(angles, tc.velocity, tc.rollAngle, tc.rollSpeed)
+		if got != tc.want {
+			t.Errorf("%s: CalcRoll() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

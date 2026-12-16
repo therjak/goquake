@@ -154,3 +154,23 @@ func FMA(a Vec3, s float32, b Vec3) Vec3 {
 		a[2] + s*b[2],
 	}
 }
+
+func CalcRoll(angles, velocity Vec3, rollAngle, rollSpeed float32) float32 {
+	_, right, _ := AngleVectors(angles)
+
+	side := Dot(velocity, right)
+	neg := math32.Signbit(side)
+	side = math32.Abs(side)
+
+	if side < rollSpeed {
+		side *= rollAngle / rollSpeed
+		if neg {
+			return -side
+		}
+		return side
+	}
+	if neg {
+		return -rollAngle
+	}
+	return rollAngle
+}
