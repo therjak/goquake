@@ -434,6 +434,14 @@ func TestServerSpawnEvents(t *testing.T) {
 	if last.OK {
 		t.Errorf("last event OK = true, want false (i=9)")
 	}
+
+	s.notifySpawn(true)
+	if err := s.Shutdown(); err != nil {
+		t.Fatalf("Shutdown() err = %v", err)
+	}
+	if _, ok := s.PollSpawnEvent(); ok {
+		t.Errorf("PollSpawnEvent() returned event after Shutdown")
+	}
 }
 
 func TestServerLoadMissingFileNotifiesFailure(t *testing.T) {
