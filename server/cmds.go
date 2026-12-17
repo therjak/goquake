@@ -112,6 +112,9 @@ func (s *Server) mapCmd(a cbuf.Arguments) error {
 		}
 		return nil
 	}
+	if err := s.shutdownActive(); err != nil {
+		return err
+	}
 	s.ResetServerFlags()
 	mapName := strings.TrimSuffix(args[0].String(), ".bsp")
 	return s.SpawnServer(mapName)

@@ -1296,6 +1296,12 @@ func (s *Server) SpawnServer(mapName string) error {
 func (s *Server) Shutdown() error {
 	s.clearCommands()
 	s.cbuf.Clear()
+	return s.shutdownActive()
+}
+
+// shutdownActive tears down an active game and disconnects clients without
+// clearing the server's command buffer or external command queue.
+func (s *Server) shutdownActive() error {
 	if !s.Active() {
 		return nil
 	}
