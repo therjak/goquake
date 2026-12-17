@@ -183,3 +183,56 @@ func TestRestartAndChangelevelForwardedAfterCvars(t *testing.T) {
 		t.Errorf("expected inactive changelevel warning, got:\n%s", string(buf.Dump()))
 	}
 }
+
+func TestSingleAndMultiplayerStartSequencesPreserveCvars(t *testing.T) {
+	origServer := svTODO
+	svTODO = server.NewServer()
+	t.Cleanup(func() {
+		svTODO.StopListen()
+		svTODO = origServer
+	})
+	t.Cleanup(func() { pendingLocalConnect = false })
+
+	// Initialize server maxClientsLimit via HostInit so maxplayers 4 works.
+	svTODO.HostInit()
+
+	// Start in deathmatch mode, then run the Single Player -> New Game sequence
+	// (up to map, using "map" with no args to avoid loading progs.dat in tests).
+	cmdBuf.AddText("deathmatch 1\n")
+	if err := cmdBuf.Execute(); err != nil {
+		t.Fatalf("cmdBuf.Execute() err = %v", err)
+	}
+	if err := svTODO.ServerFrame(); err != nil {
+		t.Fatalf("ServerFrame() err = %v", err)
+	}
+	if !svTODO.GameConfig().DeathMatch {
+		t.Fatal("expected DeathMatch=true before single-player reset")
+	}
+
+	cmdBuf.AddText("disconnect\nmaxplayers 1\ndeathmatch 0\ncoop 0\n")
+	if err := cmdBuf.Execute(); err != nil {
+		t.Fatalf("cmdBuf.Execute() err = %v", err)
+	}
+	if err := svTODO.ServerFrame(); err != nil {
+		t.Fatalf("ServerFrame() err = %v", err)
+	}
+	cfg := svTODO.GameConfig()
+	if cfg.DeathMatch || cfg.Coop {
+		t.Errorf("after single-player sequence: GameConfig() = %+v, want DeathMatch=false Coop=false", cfg)
+	}
+
+	// Multiplayer -> Game Options -> Begin Game sequence.
+	cmdBuf.AddText("disconnect\nlisten 0\nmaxplayers 4\n")
+	if err := cmdBuf.Execute(); err != nil {
+		t.Fatalf("cmdBuf.Execute() err = %v", err)
+	}
+	if err := svTODO.ServerFrame(); err != nil {
+		t.Fatalf("ServerFrame() err = %v", err)
+	}
+	if !svTODO.GameConfig().DeathMatch {
+		t.Errorf("after multiplayer sequence: DeathMatch = false, want true")
+	}
+	if got := svTODO.MaxClients(); got != 4 {
+		t.Errorf("after multiplayer sequence: MaxClients() = %d, want 4", got)
+	}
+}
