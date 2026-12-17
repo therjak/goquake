@@ -29,6 +29,8 @@ func (s *Server) initCommands(cv *cvar.Cvars) {
 	must(s.commands.Add("changelevel", s.changelevelCmd))
 	must(s.commands.Add("restart", s.restartCmd))
 	must(s.commands.Add("map", s.mapCmd))
+	must(s.commands.Add("listen", s.listenCmd))
+	must(s.commands.Add("maxplayers", s.maxPlayersCmd))
 	must(s.commands.Add("echo", s.echoCmd))
 	must(s.commands.Add("exec", s.execCmd))
 	must(s.commands.Add("sv_protocol", s.svProtocolCmd))
@@ -118,6 +120,52 @@ func (s *Server) mapCmd(a cbuf.Arguments) error {
 	s.ResetServerFlags()
 	mapName := strings.TrimSuffix(args[0].String(), ".bsp")
 	return s.SpawnServer(mapName)
+}
+
+func (s *Server) listenCmd(a cbuf.Arguments) error {
+	args := a.Args()[1:]
+	switch len(args) {
+	case 1:
+		if args[0].Bool() {
+			s.Listen()
+		} else {
+			s.StopListen()
+		}
+	default:
+		conlog.Printf("listen is %t", s.Listening())
+	}
+	return nil
+}
+
+func (s *Server) maxPlayersCmd(a cbuf.Arguments) error {
+	args := a.Args()[1:]
+	switch len(args) {
+	default:
+		conlog.Printf("maxplayers is %d", s.MaxClients())
+	case 1:
+		if s.Active() {
+			conlog.Printf("maxplayers can not be changed while a server is running")
+			return nil
+		}
+		arg := max(args[0].Int(), 1)
+		if s.MaxClientsLimit() < arg {
+			arg = s.MaxClientsLimit()
+			conlog.Printf("maxplayers set to %d", arg)
+		}
+		s.SetMaxClients(arg)
+		if arg == 1 && s.Listening() {
+			s.StopListen()
+		}
+		if arg > 1 && !s.Listening() {
+			s.Listen()
+		}
+		if arg == 1 {
+			s.cvars.deathMatch.SetByString("0")
+		} else if !s.cvars.coop.Bool() {
+			s.cvars.deathMatch.SetByString("1")
+		}
+	}
+	return nil
 }
 
 func (s *Server) echoCmd(a cbuf.Arguments) error {
