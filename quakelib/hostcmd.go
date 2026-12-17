@@ -3,6 +3,7 @@ package quakelib
 
 import (
 	"fmt"
+	"log"
 
 	"goquake/cbuf"
 	cmdl "goquake/commandline"
@@ -88,7 +89,7 @@ func hostQuit() error {
 		return nil
 	}
 	if err := svTODO.FlushCommands(); err != nil {
-		return err
+		log.Print(err.Error())
 	}
 	if err := cls.Disconnect(); err != nil {
 		return err
