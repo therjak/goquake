@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"goquake/cbuf"
+	"goquake/conlog"
 	"goquake/filesystem"
 	"goquake/progs"
 	"goquake/protos"
@@ -82,4 +83,53 @@ func (s *Server) saveCmd(sc *SVClient, a cbuf.Arguments) {
 		return
 	}
 	sc.Printf("done.\n")
+}
+
+func (s *Server) loadCmd(a cbuf.Arguments) error {
+	args := a.Args()[1:]
+	if len(args) != 1 {
+		conlog.Printf("load <savename> : load a game\n")
+		return nil
+	}
+
+	filename := filepath.Clean(args[0].String())
+	if strings.Contains(filename, "..") {
+		conlog.Printf("Relative pathnames are not allowed.\n")
+		s.notifySpawn(false)
+		return nil
+	}
+
+	fullname := filepath.Join(filesystem.GameDir(), filename)
+	if filepath.Ext(fullname) != ".sav" {
+		fullname += ".sav"
+	}
+
+	conlog.Printf("Loading game from %s...\n", fullname)
+
+	in, err := os.ReadFile(fullname)
+	if err != nil {
+		conlog.Printf("ERROR: couldn't read file.\n")
+		s.notifySpawn(false)
+		return nil
+	}
+
+	data := &protos.SaveGame{}
+	if err := proto.Unmarshal(in, data); err != nil {
+		conlog.Printf("failed to decode savegame.\n")
+		s.notifySpawn(false)
+		return nil
+	}
+
+	if err := s.shutdownActive(); err != nil {
+		s.notifySpawn(false)
+		return err
+	}
+
+	if err := s.SpawnSaveGameServer(data); err != nil {
+		conlog.Printf("Couldn't load map\n")
+		s.notifySpawn(false)
+		return err
+	}
+	s.notifySpawn(true)
+	return nil
 }

@@ -2,18 +2,12 @@
 package quakelib
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 
 	"goquake/cbuf"
 	cmdl "goquake/commandline"
 	"goquake/conlog"
-	"goquake/filesystem"
-	"goquake/net"
-	"goquake/protos"
-
-	"google.golang.org/protobuf/proto"
 )
 
 func init() {
@@ -42,8 +36,7 @@ func loadGame(a cbuf.Arguments) error {
 		return nil
 	}
 
-	filename := args[0].String()
-	filename = filepath.Clean(filename)
+	filename := filepath.Clean(args[0].String())
 	if strings.Contains(filename, "..") {
 		// We will add filename to the gamedir so we with this we are always inside the gamedir
 		conlog.Printf("Relative pathnames are not allowed.\n")
@@ -53,43 +46,11 @@ func loadGame(a cbuf.Arguments) error {
 	// stop demo loop in case this fails
 	cls.demoNum = -1
 
-	fullname := filepath.Join(filesystem.GameDir(), filename)
-	if filepath.Ext(fullname) != ".sav" {
-		fullname = fullname + ".sav"
-	}
-
-	// we can't call screen.BeginLoadingPlaque, because too much stack space has
-	// been used.  The menu calls it before stuffing loadgame command
-	//	screen.BeginLoadingPlaque ();
-
-	conlog.Printf("Loading game from %s...\n", fullname)
-
-	in, err := os.ReadFile(fullname)
-	if err != nil {
-		conlog.Printf("ERROR: couldn't read file.\n")
-		return nil
-	}
-
-	data := &protos.SaveGame{}
-	if err := proto.Unmarshal(in, data); err != nil {
-		conlog.Printf("failed to decode savegame.\n")
-		return nil
-	}
-
-	if err := clientDisconnect(); err != nil {
+	if err := cls.disconnectClient(); err != nil {
 		return err
 	}
 
-	if err := svTODO.SpawnSaveGameServer(data); err != nil {
-		conlog.Printf("Couldn't load map\n")
-		return err
-	}
-
-	if !cmdl.Dedicated() {
-		if err := clEstablishConnection(net.LocalAddress); err != nil {
-			return err
-		}
-		clientReconnect()
-	}
+	pendingLocalConnect = !cmdl.Dedicated()
+	svTODO.EnqueueCommand(a.Full())
 	return nil
 }

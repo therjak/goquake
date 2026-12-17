@@ -435,3 +435,27 @@ func TestServerSpawnEvents(t *testing.T) {
 		t.Errorf("last event OK = true, want false (i=9)")
 	}
 }
+
+func TestServerLoadMissingFileNotifiesFailure(t *testing.T) {
+	buf := conlog.NewBuffer(32)
+	orig := conlog.Default()
+	conlog.SetDefault(buf)
+	t.Cleanup(func() { conlog.SetDefault(orig) })
+
+	s := NewServer()
+	s.EnqueueCommand("load nonexistent_savegame_xyz")
+	if err := s.FlushCommands(); err != nil {
+		t.Fatalf("FlushCommands() err = %v", err)
+	}
+
+	ev, ok := s.PollSpawnEvent()
+	if !ok {
+		t.Fatal("expected a SpawnEvent after failed load")
+	}
+	if ev.OK {
+		t.Errorf("SpawnEvent.OK = true, want false for missing savegame")
+	}
+	if !strings.Contains(string(buf.Dump()), "ERROR: couldn't read file.") {
+		t.Errorf("expected read error in conlog, got:\n%s", string(buf.Dump()))
+	}
+}

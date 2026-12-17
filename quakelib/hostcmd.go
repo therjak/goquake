@@ -87,6 +87,9 @@ func hostQuit() error {
 		enterQuitMenu()
 		return nil
 	}
+	if err := svTODO.FlushCommands(); err != nil {
+		return err
+	}
 	if err := cls.Disconnect(); err != nil {
 		return err
 	}

@@ -421,6 +421,9 @@ func HostWriteConfiguration() error {
 func shutdown() {
 	screen.disabled = true
 	if hostInitialized {
+		if err := svTODO.FlushCommands(); err != nil {
+			log.Print(err.Error())
+		}
 		if err := HostWriteConfiguration(); err != nil {
 			log.Print(err.Error())
 		}
