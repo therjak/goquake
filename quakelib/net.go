@@ -5,7 +5,6 @@ package quakelib
 import (
 	"goquake/cbuf"
 	"goquake/conlog"
-	"goquake/cvars"
 	"goquake/net"
 )
 
@@ -78,9 +77,9 @@ func maxPlayersCmd(a cbuf.Arguments) error {
 			svTODO.Listen()
 		}
 		if arg == 1 {
-			cvars.DeathMatch.SetByString("0")
-		} else if !cvars.Coop.Bool() {
-			cvars.DeathMatch.SetByString("1")
+			svTODO.EnqueueCommand("deathmatch 0")
+		} else if !svTODO.GameConfig().Coop {
+			svTODO.EnqueueCommand("deathmatch 1")
 		}
 	}
 	return nil

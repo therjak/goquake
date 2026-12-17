@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	cmdl "goquake/commandline"
-	"goquake/cvars"
 	kc "goquake/keycode"
 	"goquake/keys"
 	"goquake/maps"
@@ -83,11 +82,11 @@ func makeGameOptionsMenuItems() []MenuItem {
 	return []MenuItem{
 		&beginGameMenuItem{qMenuItem: qMenuItem{144, 40}, accepter: nil},
 		&maxPlayersMenuItem{qMenuItem: qMenuItem{144, 56}, maxPlayers: 1},
-		&gameTypeMenuItem{qMenuItem{144, 64}},
-		&teamPlayMenuItem{qMenuItem{144, 72}},
-		&skillMenuItem{qMenuItem{144, 80}},
-		&fragLimitMenuItem{qMenuItem{144, 88}},
-		&timeLimitMenuItem{qMenuItem{144, 96}},
+		&gameTypeMenuItem{qMenuItem: qMenuItem{144, 64}},
+		&teamPlayMenuItem{qMenuItem: qMenuItem{144, 72}},
+		&skillMenuItem{qMenuItem: qMenuItem{144, 80}},
+		&fragLimitMenuItem{qMenuItem: qMenuItem{144, 88}},
+		&timeLimitMenuItem{qMenuItem: qMenuItem{144, 96}},
 		&episodeMenuItem{qMenuItem: qMenuItem{144, 112}, selector: selector},
 		&levelMenuItem{qMenuItem: qMenuItem{144, 120}, selector: selector},
 	}
@@ -103,15 +102,24 @@ type maxPlayersMenuItem struct {
 }
 type gameTypeMenuItem struct {
 	qMenuItem
+	coop bool
 }
 type teamPlayMenuItem struct {
 	qMenuItem
+	teamPlay int
 }
 type skillMenuItem struct {
 	qMenuItem
+	skill int
 }
-type fragLimitMenuItem struct{ qMenuItem }
-type timeLimitMenuItem struct{ qMenuItem }
+type fragLimitMenuItem struct {
+	qMenuItem
+	fragLimit int
+}
+type timeLimitMenuItem struct {
+	qMenuItem
+	timeLimit int
+}
 type episodeMenuItem struct {
 	selector *mapSelector
 	qMenuItem
@@ -148,10 +156,14 @@ func (m *maxPlayersMenuItem) Draw() {
 	drawString(160, m.Y, fmt.Sprintf("%d", m.maxPlayers))
 }
 
+func (m *gameTypeMenuItem) Update(_ qAccept) {
+	m.coop = svTODO.GameConfig().Coop
+}
+
 func (m *gameTypeMenuItem) Draw() {
 	drawString(0, m.Y, "        Game Type")
 	t := func() string {
-		if cvars.Coop.Value() == 0 {
+		if !m.coop {
 			return "Deathmatch"
 		}
 		return "Cooperative"
@@ -159,13 +171,16 @@ func (m *gameTypeMenuItem) Draw() {
 	drawString(160, m.Y, t)
 }
 
-func (m *teamPlayMenuItem) Draw() {
-	drawString(0, m.Y, "        Teamplay")
-	drawString(160, m.Y, teamPlayMessage())
+func (m *teamPlayMenuItem) Update(_ qAccept) {
+	m.teamPlay = svTODO.GameConfig().TeamPlay
 }
 
-func teamPlayMessage() string {
-	tp := int(cvars.TeamPlay.Value())
+func (m *teamPlayMenuItem) Draw() {
+	drawString(0, m.Y, "        Teamplay")
+	drawString(160, m.Y, teamPlayMessage(m.teamPlay))
+}
+
+func teamPlayMessage(tp int) string {
 	if cmdl.Rogue() {
 		switch tp {
 		case 1:
@@ -195,10 +210,14 @@ func teamPlayMessage() string {
 	}
 }
 
+func (m *skillMenuItem) Update(_ qAccept) {
+	m.skill = svTODO.GameConfig().Skill
+}
+
 func (m *skillMenuItem) Draw() {
 	drawString(0, m.Y, "            Skill")
 	l := func() string {
-		switch int(cvars.Skill.Value()) {
+		switch m.skill {
 		case 0:
 			return "Easy difficulty"
 		case 1:
@@ -212,26 +231,32 @@ func (m *skillMenuItem) Draw() {
 	drawString(160, m.Y, l)
 }
 
+func (m *fragLimitMenuItem) Update(_ qAccept) {
+	m.fragLimit = svTODO.GameConfig().FragLimit
+}
+
 func (m *fragLimitMenuItem) Draw() {
 	drawString(0, m.Y, "       Frag Limit")
 	l := func() string {
-		l := int(cvars.FragLimit.Value())
-		if l == 0 {
+		if m.fragLimit == 0 {
 			return "none"
 		}
-		return fmt.Sprintf("%d frags", l)
+		return fmt.Sprintf("%d frags", m.fragLimit)
 	}()
 	drawString(160, m.Y, l)
+}
+
+func (m *timeLimitMenuItem) Update(_ qAccept) {
+	m.timeLimit = svTODO.GameConfig().TimeLimit
 }
 
 func (m *timeLimitMenuItem) Draw() {
 	drawString(0, m.Y, "       Time Limit")
 	l := func() string {
-		l := int(cvars.TimeLimit.Value())
-		if l == 0 {
+		if m.timeLimit == 0 {
 			return "none"
 		}
-		return fmt.Sprintf("%d minutes", l)
+		return fmt.Sprintf("%d minutes", m.timeLimit)
 	}()
 	drawString(160, m.Y, l)
 }
@@ -341,13 +366,22 @@ func (m *maxPlayersMenuItem) Right() {
 	m.maxPlayers += 1
 }
 
+func (m *gameTypeMenuItem) toggle() {
+	m.coop = !m.coop
+	if m.coop {
+		svTODO.EnqueueCommand("coop 1")
+	} else {
+		svTODO.EnqueueCommand("coop 0")
+	}
+}
+
 func (m *gameTypeMenuItem) Left() {
 	localSound(lsMenu3)
-	cvars.Coop.Toggle()
+	m.toggle()
 }
 func (m *gameTypeMenuItem) Right() {
 	localSound(lsMenu3)
-	cvars.Coop.Toggle()
+	m.toggle()
 }
 
 func maxTeamPlayItems() int {
@@ -360,61 +394,57 @@ func maxTeamPlayItems() int {
 func (m *teamPlayMenuItem) Left() {
 	localSound(lsMenu3)
 	max := maxTeamPlayItems()
-	v := int(cvars.TeamPlay.Value())
-	v = (v + max - 1) % max
-	cvars.TeamPlay.SetValue(float32(v))
+	m.teamPlay = (m.teamPlay + max - 1) % max
+	svTODO.EnqueueCommand(fmt.Sprintf("teamplay %d", m.teamPlay))
 }
 
 func (m *teamPlayMenuItem) Right() {
 	localSound(lsMenu3)
 	max := maxTeamPlayItems()
-	v := int(cvars.TeamPlay.Value())
-	v = (v + 1) % max
-	cvars.TeamPlay.SetValue(float32(v))
+	m.teamPlay = (m.teamPlay + 1) % max
+	svTODO.EnqueueCommand(fmt.Sprintf("teamplay %d", m.teamPlay))
 }
 
 func (m *skillMenuItem) Left() {
 	localSound(lsMenu3)
 	max := 3
-	v := int(cvars.Skill.Value())
-	v = (v + max - 1) % max
-	cvars.Skill.SetValue(float32(v))
+	m.skill = (m.skill + max - 1) % max
+	svTODO.EnqueueCommand(fmt.Sprintf("skill %d", m.skill))
 }
 func (m *skillMenuItem) Right() {
 	localSound(lsMenu3)
 	max := 3
-	v := int(cvars.Skill.Value())
-	v = (v + 1) % max
-	cvars.Skill.SetValue(float32(v))
+	m.skill = (m.skill + 1) % max
+	svTODO.EnqueueCommand(fmt.Sprintf("skill %d", m.skill))
 }
 func (m *fragLimitMenuItem) Left() {
 	localSound(lsMenu3)
 	max := 11
-	v := int(cvars.FragLimit.Value()) / 10
-	v = ((v + max - 1) % max) * 10
-	cvars.FragLimit.SetValue(float32(v))
+	v := m.fragLimit / 10
+	m.fragLimit = ((v + max - 1) % max) * 10
+	svTODO.EnqueueCommand(fmt.Sprintf("fraglimit %d", m.fragLimit))
 }
 func (m *fragLimitMenuItem) Right() {
 	localSound(lsMenu3)
 	max := 11
-	v := int(cvars.FragLimit.Value()) / 10
-	v = ((v + 1) % max) * 10
-	cvars.FragLimit.SetValue(float32(v))
+	v := m.fragLimit / 10
+	m.fragLimit = ((v + 1) % max) * 10
+	svTODO.EnqueueCommand(fmt.Sprintf("fraglimit %d", m.fragLimit))
 }
 func (m *timeLimitMenuItem) Left() {
 	// 0-60 in steps of 5
 	localSound(lsMenu3)
 	max := 13
-	v := int(cvars.TimeLimit.Value()) / 5
-	v = ((v + max - 1) % max) * 5
-	cvars.TimeLimit.SetValue(float32(v))
+	v := m.timeLimit / 5
+	m.timeLimit = ((v + max - 1) % max) * 5
+	svTODO.EnqueueCommand(fmt.Sprintf("timelimit %d", m.timeLimit))
 }
 func (m *timeLimitMenuItem) Right() {
 	localSound(lsMenu3)
 	max := 13
-	v := int(cvars.TimeLimit.Value()) / 5
-	v = ((v + 1) % max) * 5
-	cvars.TimeLimit.SetValue(float32(v))
+	v := m.timeLimit / 5
+	m.timeLimit = ((v + 1) % max) * 5
+	svTODO.EnqueueCommand(fmt.Sprintf("timelimit %d", m.timeLimit))
 }
 
 func (m *episodeMenuItem) Left() {
