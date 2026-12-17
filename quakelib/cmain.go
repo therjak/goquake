@@ -28,9 +28,10 @@ import (
 )
 
 var (
-	hostInitialized bool
-	commandVars     = cvars.New()
-	svTODO          = server.NewServer()
+	hostInitialized     bool
+	pendingLocalConnect bool
+	commandVars         = cvars.New()
+	svTODO              = server.NewServer()
 )
 
 func svProtocol(a cbuf.Arguments) error {
@@ -300,6 +301,7 @@ func executeFrame() {
 	if err := svTODO.ServerFrame(); err != nil {
 		HostError(err)
 	}
+	completePendingLocalConnect()
 
 	// client operations
 
@@ -361,6 +363,27 @@ func executeFrame() {
 
 	// this is for demo syncing
 	host.FrameIncrease()
+}
+
+func completePendingLocalConnect() {
+	for {
+		ev, ok := svTODO.PollSpawnEvent()
+		if !ok {
+			return
+		}
+		if !pendingLocalConnect {
+			continue
+		}
+		pendingLocalConnect = false
+		if !ev.OK {
+			screen.EndLoadingPlaque()
+			return
+		}
+		if err := clEstablishConnection(net.LocalAddress); err != nil {
+			HostError(err)
+		}
+		clientReconnect()
+	}
 }
 
 // Writes key bindings and archived cvars to config.cfg

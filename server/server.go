@@ -137,7 +137,13 @@ type Server struct {
 
 	config      atomic.Pointer[GameConfig]
 	archivedCfg atomic.Pointer[string]
+	spawnEvents chan SpawnEvent
 	profile     *frameProfile
+}
+
+// SpawnEvent reports the outcome of a server map or savegame spawn.
+type SpawnEvent struct {
+	OK bool
 }
 
 var (
@@ -159,6 +165,7 @@ func NewServer() *Server {
 		rand:            rand.New(0),
 		defaultProtocol: cmdl.Protocol(),
 		cvars:           sc,
+		spawnEvents:     make(chan SpawnEvent, 4),
 	}
 	s.initCommands(sc.registry)
 	s.profile = newFrameProfile(s)
@@ -166,6 +173,36 @@ func NewServer() *Server {
 	s.updateConfigSnapshot()
 	s.updateArchivedCvars()
 	return s
+}
+
+// PollSpawnEvent returns the next completed spawn event without blocking.
+// It is safe to call from any goroutine.
+func (s *Server) PollSpawnEvent() (SpawnEvent, bool) {
+	if s.spawnEvents == nil {
+		return SpawnEvent{}, false
+	}
+	select {
+	case ev := <-s.spawnEvents:
+		return ev, true
+	default:
+		return SpawnEvent{}, false
+	}
+}
+
+func (s *Server) notifySpawn(ok bool) {
+	if s.spawnEvents == nil {
+		return
+	}
+	ev := SpawnEvent{OK: ok}
+	select {
+	case s.spawnEvents <- ev:
+	default:
+		select {
+		case <-s.spawnEvents:
+		default:
+		}
+		s.spawnEvents <- ev
+	}
 }
 
 // WriteArchivedCvars writes archived server cvars in config.cfg format.
