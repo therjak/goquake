@@ -5,6 +5,7 @@ package quakelib
 
 import (
 	"os"
+	"strings"
 
 	"goquake/alias"
 	"goquake/cbuf"
@@ -13,6 +14,7 @@ import (
 	"goquake/cvars"
 	"goquake/filesystem"
 	"goquake/input"
+	"goquake/server"
 )
 
 var (
@@ -33,10 +35,42 @@ func init() {
 	must(input.Commands(commands))
 	must(cvars.Register(commandVars))
 	cmdBuf.SetCommandExecutors([]cbuf.Efunc{
+		forwardServerCvarCommands,
 		commands.Execute(),
 		aliases.Execute(),
 		commandVars.Execute(),
 	})
+}
+
+func forwardServerCvarCommands(_ *cbuf.CommandBuffer, a cbuf.Arguments) (bool, error) {
+	args := a.Args()
+	if len(args) == 0 {
+		return false, nil
+	}
+	name := args[0].String()
+	switch strings.ToLower(name) {
+	case "set", "seta", "toggle", "inc", "reset", "cycle":
+		if len(args) >= 2 {
+			target := args[1].String()
+			if server.IsServerCvar(target) {
+				svTODO.EnqueueCommand(a.Full())
+				_, inClient := (*commandVars)[target]
+				return !inClient, nil
+			}
+		}
+	case "resetall", "resetcfg":
+		svTODO.EnqueueCommand(a.Full())
+		return false, nil
+	default:
+		if server.IsServerCvar(name) {
+			_, inClient := (*commandVars)[name]
+			if len(args) >= 2 || !inClient {
+				svTODO.EnqueueCommand(a.Full())
+			}
+			return !inClient, nil
+		}
+	}
+	return false, nil
 }
 
 func addCommand(name string, f cmd.QFunc) {

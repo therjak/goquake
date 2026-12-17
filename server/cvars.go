@@ -112,3 +112,18 @@ func newServerCvars() *serverCvars {
 		registered:   add(cvar.New("registered", "1", cvar.ROM)),
 	}
 }
+
+var serverCvarNames = func() map[string]struct{} {
+	sc := newServerCvars()
+	names := make(map[string]struct{}, len(*sc.registry))
+	for name := range *sc.registry {
+		names[name] = struct{}{}
+	}
+	return names
+}()
+
+// IsServerCvar reports whether name is a built-in server cvar.
+func IsServerCvar(name string) bool {
+	_, ok := serverCvarNames[name]
+	return ok
+}
