@@ -306,3 +306,37 @@ func TestServerWriteArchivedCvars(t *testing.T) {
 		t.Errorf("WriteArchivedCvars() should not include non-archived sv_gravity, got:\n%s", out)
 	}
 }
+
+func TestServerShutdownActivePreservesQueuedCommands(t *testing.T) {
+	s := NewServer()
+	s.active = true
+	s.cvars.deathMatch.SetByString("1")
+
+	// Enqueue cvar updates and a trailing command, then tear down active state
+	// as mapCmd does before SpawnServer.
+	s.EnqueueCommand("deathmatch 0")
+	s.EnqueueCommand("coop 1")
+	s.cbuf.AddText("skill 2\n")
+
+	if err := s.shutdownActive(); err != nil {
+		t.Fatalf("shutdownActive() err = %v", err)
+	}
+	if s.Active() {
+		t.Fatalf("s.Active() = true after shutdownActive(), want false")
+	}
+
+	if err := s.ServerFrame(); err != nil {
+		t.Fatalf("ServerFrame() err = %v", err)
+	}
+
+	cfg := s.GameConfig()
+	if cfg.DeathMatch {
+		t.Errorf("GameConfig().DeathMatch = true, want false")
+	}
+	if !cfg.Coop {
+		t.Errorf("GameConfig().Coop = false, want true")
+	}
+	if cfg.Skill != 2 {
+		t.Errorf("GameConfig().Skill = %d, want 2", cfg.Skill)
+	}
+}
