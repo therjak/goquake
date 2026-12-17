@@ -150,3 +150,36 @@ func TestClientServerCvarsConcurrent(t *testing.T) {
 		t.Errorf("final Gravity = %v, want 499", got)
 	}
 }
+
+func TestRestartAndChangelevelForwardedAfterCvars(t *testing.T) {
+	origServer := svTODO
+	svTODO = server.NewServer()
+	t.Cleanup(func() { svTODO = origServer })
+
+	buf := conlog.NewBuffer(32)
+	origLog := conlog.Default()
+	conlog.SetDefault(buf)
+	t.Cleanup(func() { conlog.SetDefault(origLog) })
+
+	// skill 2 followed by restart in the same command buffer should apply
+	// skill 2 and execute restart on the server without error.
+	cmdBuf.AddText("skill 2\nrestart\n")
+	if err := cmdBuf.Execute(); err != nil {
+		t.Fatalf("cmdBuf.Execute() err = %v", err)
+	}
+	if err := svTODO.ServerFrame(); err != nil {
+		t.Fatalf("svTODO.ServerFrame() err = %v", err)
+	}
+	if got := svTODO.GameConfig().Skill; got != 2 {
+		t.Errorf("GameConfig().Skill = %d, want 2", got)
+	}
+
+	// changelevel while server is inactive should report an error to conlog.
+	cmdBuf.AddText("changelevel e1m2\n")
+	if err := cmdBuf.Execute(); err != nil {
+		t.Fatalf("cmdBuf.Execute() err = %v", err)
+	}
+	if !strings.Contains(string(buf.Dump()), "Only the server may changelevel") {
+		t.Errorf("expected inactive changelevel warning, got:\n%s", string(buf.Dump()))
+	}
+}

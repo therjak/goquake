@@ -351,9 +351,7 @@ func hostChangelevel(a cbuf.Arguments) error {
 		conlog.Printf("cannot find map %s\n", level)
 		return nil
 	}
-	if err := svTODO.ChangeLevel(level); err != nil {
-		return err
-	}
+	svTODO.EnqueueCommand(a.Full())
 	if !cmdl.Dedicated() {
 		inputActivate()
 	}
@@ -368,8 +366,6 @@ func hostRestart(a cbuf.Arguments) error {
 	if cls.demoPlayback {
 		return nil
 	}
-	if err := svTODO.ResetServer(); err != nil {
-		return err
-	}
+	svTODO.EnqueueCommand("restart")
 	return nil
 }
