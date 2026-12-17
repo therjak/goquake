@@ -11,19 +11,17 @@ import (
 	"goquake/cbuf"
 	"goquake/conlog"
 	"goquake/cvar"
-	"goquake/cvars"
 	"goquake/protocol"
 )
 
 func TestServerCommandBuffer(t *testing.T) {
-	cv := cvars.New()
-	testVar := cvar.New("test_sv_var", "0", cvar.NONE)
-	if err := cv.Add(testVar); err != nil {
-		t.Fatalf("cv.Add failed: %v", err)
-	}
+	s1 := NewServer()
+	s2 := NewServer()
 
-	s1 := NewServer(cv)
-	s2 := NewServer(cv)
+	testVar := cvar.New("test_sv_var", "0", cvar.NONE)
+	if err := s1.cvars.registry.Add(testVar); err != nil {
+		t.Fatalf("registry.Add failed: %v", err)
+	}
 
 	s1.cbuf.AddText("alias bump \"test_sv_var 42\"\n")
 	s1.cbuf.AddText("bump\n")
@@ -40,12 +38,11 @@ func TestServerCommandBuffer(t *testing.T) {
 }
 
 func TestServerShutdownClearsCommandBuffer(t *testing.T) {
-	cv := cvars.New()
+	s := NewServer()
 	testVar := cvar.New("test_sv_shutdown", "0", cvar.NONE)
-	if err := cv.Add(testVar); err != nil {
-		t.Fatalf("cv.Add failed: %v", err)
+	if err := s.cvars.registry.Add(testVar); err != nil {
+		t.Fatalf("registry.Add failed: %v", err)
 	}
-	s := NewServer(cv)
 	s.cbuf.AddText("wait\necho stale\n")
 	s.EnqueueCommand("test_sv_shutdown 42")
 	if err := s.Shutdown(); err != nil {
@@ -63,13 +60,11 @@ func TestServerShutdownClearsCommandBuffer(t *testing.T) {
 }
 
 func TestServerCvarHelperCommands(t *testing.T) {
-	cv := cvars.New()
+	s := NewServer()
 	testVar := cvar.New("test_sv_toggle", "0", cvar.NONE)
-	if err := cv.Add(testVar); err != nil {
-		t.Fatalf("cv.Add failed: %v", err)
+	if err := s.cvars.registry.Add(testVar); err != nil {
+		t.Fatalf("registry.Add failed: %v", err)
 	}
-
-	s := NewServer(cv)
 	s.cbuf.AddText("toggle test_sv_toggle\n")
 	s.cbuf.AddText("inc test_sv_toggle 2\n")
 	s.cbuf.Execute()
@@ -87,8 +82,7 @@ func TestServerCvarHelperCommands(t *testing.T) {
 }
 
 func TestServerFramePropagatesCommandError(t *testing.T) {
-	cv := cvars.New()
-	s := NewServer(cv)
+	s := NewServer()
 	wantErr := errors.New("fatal cmd error")
 	if err := s.commands.Add("failcmd", func(_ cbuf.Arguments) error {
 		return wantErr
@@ -108,8 +102,7 @@ func TestServerChangelevelMissingMapNonFatal(t *testing.T) {
 	conlog.SetDefault(buf)
 	t.Cleanup(func() { conlog.SetDefault(orig) })
 
-	cv := cvars.New()
-	s := NewServer(cv)
+	s := NewServer()
 	s.active = true
 	s.cbuf.AddText("changelevel nonexistent_map_xyz\n")
 	if err := s.cbuf.Execute(); err != nil {
@@ -126,8 +119,7 @@ func TestVMChangelevelMissingMapDoesNotSetIssued(t *testing.T) {
 	conlog.SetDefault(buf)
 	t.Cleanup(func() { conlog.SetDefault(orig) })
 
-	cv := cvars.New()
-	s := NewServer(cv)
+	s := NewServer()
 	s.vm.issueChangeLevel(s, "nonexistent_map_xyz")
 	if s.vm.changeLevelIssued {
 		t.Errorf("s.vm.changeLevelIssued = true, want false for missing map")
@@ -141,8 +133,7 @@ func TestVMChangelevelMissingMapDoesNotSetIssued(t *testing.T) {
 }
 
 func TestServerProtocol(t *testing.T) {
-	cv := cvars.New()
-	s := NewServer(cv)
+	s := NewServer()
 	if got := s.Protocol(); got != protocol.FitzQuake {
 		t.Fatalf("default Protocol() = %d, want %d", got, protocol.FitzQuake)
 	}
@@ -177,13 +168,11 @@ func TestServerProtocol(t *testing.T) {
 }
 
 func TestServerEnqueueCommand(t *testing.T) {
-	cv := cvars.New()
+	s := NewServer()
 	testVar := cvar.New("test_sv_enqueued", "0", cvar.NONE)
-	if err := cv.Add(testVar); err != nil {
-		t.Fatalf("cv.Add failed: %v", err)
+	if err := s.cvars.registry.Add(testVar); err != nil {
+		t.Fatalf("registry.Add failed: %v", err)
 	}
-
-	s := NewServer(cv)
 	s.EnqueueCommand("test_sv_enqueued 10")
 	s.EnqueueCommand("inc test_sv_enqueued 5\n")
 	s.EnqueueCommand("")
@@ -197,13 +186,11 @@ func TestServerEnqueueCommand(t *testing.T) {
 }
 
 func TestServerEnqueueCommandConcurrent(t *testing.T) {
-	cv := cvars.New()
+	s := NewServer()
 	counter := cvar.New("test_sv_concurrent", "0", cvar.NONE)
-	if err := cv.Add(counter); err != nil {
-		t.Fatalf("cv.Add failed: %v", err)
+	if err := s.cvars.registry.Add(counter); err != nil {
+		t.Fatalf("registry.Add failed: %v", err)
 	}
-
-	s := NewServer(cv)
 	const workers = 4
 	const perWorker = 25
 
@@ -243,8 +230,8 @@ func TestServerEnqueueCommandConcurrent(t *testing.T) {
 }
 
 func TestServerCvarsIsolated(t *testing.T) {
-	s1 := NewServer(cvars.New())
-	s2 := NewServer(cvars.New())
+	s1 := NewServer()
+	s2 := NewServer()
 
 	if s1.cvars == nil || s1.cvars.registry == nil {
 		t.Fatal("s1.cvars not initialized")

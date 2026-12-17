@@ -146,15 +146,16 @@ var (
 	msgBufMaxLen = 0
 )
 
-func NewServer(cv *cvar.Cvars) *Server {
+func NewServer() *Server {
+	sc := newServerCvars()
 	s := &Server{
 		models:          make([]model.Model, 1),
-		vm:              NewVirtualMachine(cv),
+		vm:              NewVirtualMachine(sc.registry),
 		rand:            rand.New(0),
 		defaultProtocol: cmdl.Protocol(),
-		cvars:           newServerCvars(),
+		cvars:           sc,
 	}
-	s.initCommands(cv)
+	s.initCommands(sc.registry)
 	s.profile = newFrameProfile(s)
 	s.initCallbacks()
 	return s

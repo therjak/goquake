@@ -88,9 +88,6 @@ func (p *frameProfile) endFunc() {
 }
 
 func (s *Server) ServerFrame() error {
-	s.profile.start()
-	defer s.profile.end()
-
 	s.drainCommands()
 	if err := s.cbuf.Execute(); err != nil {
 		return err
@@ -98,6 +95,9 @@ func (s *Server) ServerFrame() error {
 	if !s.active {
 		return nil
 	}
+
+	s.profile.start()
+	defer s.profile.end()
 
 	// run the world state
 	progsdat.Globals.FrameTime = float32(s.gametime.FrameTime())

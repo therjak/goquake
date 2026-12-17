@@ -30,7 +30,7 @@ import (
 var (
 	hostInitialized bool
 	commandVars     = cvars.New()
-	svTODO          = server.NewServer(commandVars)
+	svTODO          = server.NewServer()
 )
 
 func svProtocol(a cbuf.Arguments) error {
@@ -297,10 +297,8 @@ func executeFrame() {
 		hostGetConsoleCommands()
 	}
 
-	if svTODO.Active() {
-		if err := svTODO.ServerFrame(); err != nil {
-			HostError(err)
-		}
+	if err := svTODO.ServerFrame(); err != nil {
+		HostError(err)
 	}
 
 	// client operations
