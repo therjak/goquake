@@ -930,7 +930,8 @@ func (s *qstatusbar) Draw() {
 		}
 		s.drawArmor()
 
-		if cmdl.Rogue() && cl.maxClients != 1 && cvars.TeamPlay.Value() > 3 && cvars.TeamPlay.Value() < 7 {
+		tp := svTODO.GameConfig().TeamPlay
+		if cmdl.Rogue() && cl.maxClients != 1 && tp > 3 && tp < 7 {
 			// draw some scores
 			s.drawCTFScores()
 		} else {

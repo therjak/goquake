@@ -34,6 +34,7 @@ import (
 	svc "goquake/protocol/server"
 	"goquake/protos"
 	"goquake/rand"
+	"goquake/server"
 	qsnd "goquake/snd"
 	"goquake/stat"
 
@@ -1893,6 +1894,6 @@ func (c *Client) ClearState() error {
 	cls.outProto.Reset()
 	c.clearDLights()
 
-	maxEdicts := int(cvars.MaxEdicts.Value())
+	maxEdicts := math.Clamp(server.MIN_EDICTS, int(cvars.MaxEdicts.Value()), server.MAX_EDICTS)
 	return c.setMaxEdicts(maxEdicts)
 }

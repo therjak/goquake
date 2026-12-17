@@ -660,7 +660,7 @@ func particlesRun(now float64, lastFrame float64) {
 	t3 := frameTime * 15
 	t2 := frameTime * 10
 	t1 := frameTime * 5
-	grav := frameTime * cvars.ServerGravity.Value() * 0.05
+	grav := frameTime * svTODO.GameConfig().Gravity * 0.05
 	dvel := frameTime * 4
 
 	for i := 0; i < len(particles); i++ {
