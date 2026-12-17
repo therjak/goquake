@@ -4,7 +4,6 @@ package server
 
 import (
 	"goquake/bsp"
-	"goquake/cvars"
 	"goquake/math/vec"
 	"goquake/progs"
 	"log"
@@ -151,7 +150,7 @@ func (s *Server) addGravity(ent int) {
 	if err != nil || val == 0 {
 		val = 1.0
 	}
-	entvars.Get(ent).Velocity[2] -= val * cvars.ServerGravity.Value() * float32(s.gametime.FrameTime())
+	entvars.Get(ent).Velocity[2] -= val * s.cvars.serverGravity.Value() * float32(s.gametime.FrameTime())
 }
 
 func (s *Server) pusher(ent int, time float32) error {
@@ -291,7 +290,7 @@ func (s *Server) walkMove(ent int) error {
 		return nil
 	}
 
-	if cvars.ServerNoStep.Bool() {
+	if s.cvars.noStep.Bool() {
 		return nil
 	}
 
@@ -444,7 +443,7 @@ func (s *Server) toss(ent int) error {
 	if int(ev.Flags)&FL_ONGROUND != 0 {
 		return nil
 	}
-	CheckVelocity(ev)
+	s.checkVelocity(ev)
 
 	if ev.MoveType != progs.MoveTypeFly &&
 		ev.MoveType != progs.MoveTypeFlyMissile {
@@ -507,11 +506,11 @@ func (s *Server) step(ent int) error {
 
 	// freefall if not onground
 	if int(ev.Flags)&(FL_ONGROUND|FL_FLY|FL_SWIM) == 0 {
-		hitSound := ev.Velocity[2] < cvars.ServerGravity.Value()*-0.1
+		hitSound := ev.Velocity[2] < s.cvars.serverGravity.Value()*-0.1
 
 		time := float32(s.gametime.FrameTime())
 		s.addGravity(ent)
-		CheckVelocity(ev)
+		s.checkVelocity(ev)
 		if _, err := s.flyMove(ent, time, nil); err != nil {
 			return err
 		}
@@ -787,7 +786,7 @@ func (s *Server) playerActions(ent, num int, time float32) error {
 	}
 
 	ev := entvars.Get(ent)
-	CheckVelocity(ev)
+	s.checkVelocity(ev)
 
 	switch int(ev.MoveType) {
 	case progs.MoveTypeNone:
@@ -862,7 +861,7 @@ func (s *Server) runPhysics() error {
 		return err
 	}
 
-	freezeNonClients := cvars.ServerFreezeNonClients.Bool()
+	freezeNonClients := s.cvars.freezeNonClients.Bool()
 	entityCap := func() int {
 		if freezeNonClients {
 			// Only run physics on clients and the world

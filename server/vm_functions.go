@@ -12,7 +12,6 @@ import (
 
 	"goquake/bsp"
 	"goquake/conlog"
-	"goquake/cvars"
 	"goquake/filesystem"
 	"goquake/math"
 	"goquake/math/vec"
@@ -658,7 +657,7 @@ func (v *virtualMachine) traceline(s *Server) error {
 	ent := int(v.prog.Globals.Parm3[0])
 
 	// FIXME FIXME FIXME: Why do we hit this with certain progs.dat ??
-	if cvars.Developer.Bool() {
+	if s.cvars.developer.Bool() {
 		if v1 != v1 || v2 != v2 {
 			slog.Error("NAN in traceline",
 				slog.Any("v1", v1),
@@ -1268,7 +1267,7 @@ func (v *virtualMachine) aim(s *Server) error {
 	if tr.EntPointer {
 		tev := entvars.Get(int(tr.EntNumber))
 		if tev.TakeDamage == DAMAGE_AIM &&
-			(!cvars.TeamPlay.Bool() || tev.Team <= 0 || ev.Team != tev.Team) {
+			(!s.cvars.teamPlay.Bool() || tev.Team <= 0 || ev.Team != tev.Team) {
 			*v.prog.Globals.Returnf() = v.prog.Globals.VForward
 			return nil
 		}
@@ -1276,7 +1275,7 @@ func (v *virtualMachine) aim(s *Server) error {
 
 	// try all possible entities
 	bestdir := dir
-	bestdist := cvars.ServerAim.Value()
+	bestdist := s.cvars.aim.Value()
 	bestent := -1
 
 	for check := 1; check < s.numEdicts; check++ {
@@ -1287,7 +1286,7 @@ func (v *virtualMachine) aim(s *Server) error {
 		if check == ent {
 			continue
 		}
-		if cvars.TeamPlay.Bool() && ev.Team > 0 && ev.Team == cev.Team {
+		if s.cvars.teamPlay.Bool() && ev.Team > 0 && ev.Team == cev.Team {
 			// don't aim at teammate
 			continue
 		}

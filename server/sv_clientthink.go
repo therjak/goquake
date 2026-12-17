@@ -3,28 +3,27 @@
 package server
 
 import (
-	"goquake/cvars"
 	"goquake/math/vec"
 	"goquake/progs"
 
 	"github.com/chewxy/math32"
 )
 
-func accelerate(ev *progs.EntVars, wishspeed float32, wishdir vec.Vec3, frametime float32) {
+func accelerate(ev *progs.EntVars, wishspeed float32, wishdir vec.Vec3, frametime float32, s *Server) {
 	velocity := vec.VFromA(ev.Velocity)
 	currentspeed := vec.Dot(velocity, wishdir)
 	addspeed := wishspeed - currentspeed
 	if addspeed <= 0 {
 		return
 	}
-	accelspeed := cvars.ServerAccelerate.Value() * frametime * wishspeed
+	accelspeed := s.cvars.accelerate.Value() * frametime * wishspeed
 	if accelspeed > addspeed {
 		accelspeed = addspeed
 	}
 	ev.Velocity = vec.Add(velocity, vec.Scale(accelspeed, wishdir))
 }
 
-func airAccelerate(ev *progs.EntVars, wishspeed float32, wishveloc vec.Vec3, frametime float32) {
+func airAccelerate(ev *progs.EntVars, wishspeed float32, wishveloc vec.Vec3, frametime float32, s *Server) {
 	velocity := vec.VFromA(ev.Velocity)
 
 	wishspd := wishveloc.Length()
@@ -39,14 +38,14 @@ func airAccelerate(ev *progs.EntVars, wishspeed float32, wishveloc vec.Vec3, fra
 	if addspeed <= 0 {
 		return
 	}
-	accelspeed := cvars.ServerAccelerate.Value() * frametime * wishspeed
+	accelspeed := s.cvars.accelerate.Value() * frametime * wishspeed
 	if accelspeed > addspeed {
 		accelspeed = addspeed
 	}
 	ev.Velocity = vec.Add(velocity, vec.Scale(accelspeed, wishveloc))
 }
 
-func (sc *SVClient) noclipMove(ev *progs.EntVars) {
+func (sc *SVClient) noclipMove(ev *progs.EntVars, s *Server) {
 	vangle := vec.VFromA(ev.VAngle)
 	forward, right, _ := vec.AngleVectors(vangle)
 
@@ -62,14 +61,14 @@ func (sc *SVClient) noclipMove(ev *progs.EntVars) {
 	// doubled to match running speed
 	velocity[2] += umove * 2
 
-	max := cvars.ServerMaxSpeed.Value()
+	max := s.cvars.maxSpeed.Value()
 	if velocity.Length() > max {
 		velocity = vec.Scale(max, velocity.Normalize())
 	}
 	ev.Velocity = velocity
 }
 
-func (sc *SVClient) waterMove(ev *progs.EntVars, frametime float32) {
+func (sc *SVClient) waterMove(ev *progs.EntVars, frametime float32, s *Server) {
 	// user intentions
 	vangle := vec.VFromA(ev.VAngle)
 	forward, right, _ := vec.AngleVectors(vangle)
@@ -92,7 +91,7 @@ func (sc *SVClient) waterMove(ev *progs.EntVars, frametime float32) {
 	}
 
 	wishspeed := wishvel.Length()
-	max := cvars.ServerMaxSpeed.Value()
+	max := s.cvars.maxSpeed.Value()
 	if wishspeed > max {
 		wishvel = vec.Scale(max/wishspeed, wishvel)
 		wishspeed = max
@@ -104,7 +103,7 @@ func (sc *SVClient) waterMove(ev *progs.EntVars, frametime float32) {
 	speed := velocity.Length()
 	newspeed := float32(0)
 	if speed != 0 {
-		newspeed = speed - frametime*speed*cvars.ServerFriction.Value()
+		newspeed = speed - frametime*speed*s.cvars.friction.Value()
 		if newspeed < 0 {
 			newspeed = 0
 		}
@@ -121,7 +120,7 @@ func (sc *SVClient) waterMove(ev *progs.EntVars, frametime float32) {
 	}
 
 	wishvel = wishvel.Normalize()
-	accelspeed := cvars.ServerAccelerate.Value() * wishspeed * frametime
+	accelspeed := s.cvars.accelerate.Value() * wishspeed * frametime
 	if accelspeed > addspeed {
 		accelspeed = addspeed
 	}
@@ -148,13 +147,13 @@ func (sc *SVClient) userFriction(ev *progs.EntVars, s *Server) {
 
 	t := svMove(start, vec.Vec3{}, vec.Vec3{}, stop, 1, sc.edictId, s)
 
-	friction := cvars.ServerFriction.Value()
+	friction := s.cvars.friction.Value()
 	if t.Fraction == 1.0 {
-		friction *= cvars.ServerEdgeFriction.Value()
+		friction *= s.cvars.edgeFriction.Value()
 	}
 
 	control := func() float32 {
-		stopspeed := cvars.ServerStopSpeed.Value()
+		stopspeed := s.cvars.stopSpeed.Value()
 		if speed < stopspeed {
 			return stopspeed
 		}
@@ -199,7 +198,7 @@ func (sc *SVClient) airMove(ev *progs.EntVars, time float32, s *Server) {
 		return wishvel
 	}()
 
-	max := cvars.ServerMaxSpeed.Value()
+	max := s.cvars.maxSpeed.Value()
 	if wishspeed > max {
 		wishvel = vec.Scale(max/wishspeed, wishvel)
 		wishspeed = max
@@ -211,10 +210,10 @@ func (sc *SVClient) airMove(ev *progs.EntVars, time float32, s *Server) {
 	} else if onground {
 
 		sc.userFriction(ev, s)
-		accelerate(ev, wishspeed, wishdir, float32(s.gametime.FrameTime()))
+		accelerate(ev, wishspeed, wishdir, float32(s.gametime.FrameTime()), s)
 	} else {
 		// not on ground, so little effect on velocity
-		airAccelerate(ev, wishspeed, wishvel, float32(s.gametime.FrameTime()))
+		airAccelerate(ev, wishspeed, wishvel, float32(s.gametime.FrameTime()), s)
 	}
 }
 
@@ -271,10 +270,10 @@ func (sc *SVClient) Think(ev *progs.EntVars, time float32, s *Server) {
 		return
 	}
 	// walk
-	if ev.MoveType == progs.MoveTypeNoClip && cvars.ServerAltNoClip.Bool() {
-		sc.noclipMove(ev)
+	if ev.MoveType == progs.MoveTypeNoClip && s.cvars.altNoClip.Bool() {
+		sc.noclipMove(ev, s)
 	} else if ev.WaterLevel >= 2 && ev.MoveType != progs.MoveTypeNoClip {
-		sc.waterMove(ev, float32(s.gametime.FrameTime()))
+		sc.waterMove(ev, float32(s.gametime.FrameTime()), s)
 	} else {
 		sc.airMove(ev, time, s)
 	}
