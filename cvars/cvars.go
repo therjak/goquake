@@ -15,7 +15,6 @@ var (
 	AmbientFade           = cvar.New("ambient_fade", "100", cvar.NONE)
 	AmbientLevel          = cvar.New("ambient_level", "0.3", cvar.NONE)
 	BackgroundVolume      = cvar.New("bgmvolume", "1", cvar.ARCHIVE) // cd music volume, therjak: this is dead, only used in menu
-	Campaign              = cvar.New("campaign", "0", cvar.NONE)     // 2021 release
 	CfgUnbindAll          = cvar.New("cfg_unbindall", "1", cvar.ARCHIVE)
 	ChaseActive           = cvar.New("chase_active", "0", cvar.NONE)
 	ChaseBack             = cvar.New("chase_back", "100", cvar.NONE)
@@ -41,16 +40,12 @@ var (
 	ConsoleLogCenterPrint = cvar.New("con_logcenterprint", "1", cvar.NONE)
 	ConsoleNotifyTime     = cvar.New("con_notifytime", "3", cvar.NONE)
 	Contrast              = cvar.New("contrast", "1", cvar.ARCHIVE)
-	Coop                  = cvar.New("coop", "0", cvar.NONE)
 	Crosshair             = cvar.New("crosshair", "0", cvar.ARCHIVE)
-	DeathMatch            = cvar.New("deathmatch", "0", cvar.NONE)
 	DevStats              = cvar.New("devstats", "0", cvar.NONE)
 	Developer             = cvar.New("developer", "0", cvar.NONE)
 	ExternalEnts          = cvar.New("external_ents", "1", cvar.ARCHIVE)
 	Fov                   = cvar.New("fov", "90", cvar.NONE)
 	FovAdapt              = cvar.New("fov_adapt", "1", cvar.ARCHIVE)
-	FragLimit             = cvar.New("fraglimit", "0", cvar.NOTIFY|cvar.SERVERINFO)
-	GameCfg               = cvar.New("gamecfg", "0", cvar.NONE)
 	Gamma                 = cvar.New("gamma", "1", cvar.ARCHIVE)
 	GlAffineModels        = cvar.New("gl_affinemodels", "0", cvar.NONE)
 	GlColorShiftPercent   = cvar.New("gl_cshiftpercent", "100", cvar.NONE)
@@ -76,7 +71,6 @@ var (
 	GlZFix                 = cvar.New("gl_zfix", "0", cvar.NONE)
 	HostFrameRate          = cvar.New("host_framerate", "0", cvar.NONE)
 	HostMaxFps             = cvar.New("host_maxfps", "72", cvar.ARCHIVE)
-	HostName               = cvar.New("hostname", "UNNAMED", cvar.NONE)
 	HostSpeeds             = cvar.New("host_speeds", "0", cvar.NONE)
 	HostTimeScale          = cvar.New("host_timescale", "0", cvar.NONE)
 	InputDebugKeys         = cvar.New("in_debugkeys", "0", cvar.NONE)
@@ -89,10 +83,7 @@ var (
 	MouseSide              = cvar.New("m_side", "0.8", cvar.ARCHIVE)
 	MouseYaw               = cvar.New("m_yaw", "0.022", cvar.ARCHIVE)
 	NetMessageTimeout      = cvar.New("net_messagetimeout", "300", cvar.NONE)
-	NoExit                 = cvar.New("noexit", "0", cvar.NOTIFY|cvar.SERVERINFO)
-	NoMonsters             = cvar.New("nomonsters", "0", cvar.NONE)
 	NoSound                = cvar.New("nosound", "0", cvar.NONE)
-	Pausable               = cvar.New("pausable", "1", cvar.NONE)
 	Precache               = cvar.New("precache", "1", cvar.NONE)
 	RClearColor            = cvar.New("r_clearcolor", "2", cvar.ARCHIVE)
 	RDrawEntities          = cvar.New("r_drawentities", "1", cvar.NONE)
@@ -126,16 +117,6 @@ var (
 	RWaterAlpha            = cvar.New("r_wateralpha", "1", cvar.ARCHIVE)
 	RWaterQuality          = cvar.New("r_waterquality", "8", cvar.NONE)
 	RWaterWarp             = cvar.New("r_waterwarp", "1", cvar.NONE)
-	SameLevel              = cvar.New("samelevel", "0", cvar.NONE)
-	Saved1                 = cvar.New("saved1", "0", cvar.ARCHIVE)
-	Saved2                 = cvar.New("saved2", "0", cvar.ARCHIVE)
-	Saved3                 = cvar.New("saved3", "0", cvar.ARCHIVE)
-	Saved4                 = cvar.New("saved4", "0", cvar.ARCHIVE)
-	SavedGameCfg           = cvar.New("savedgamecfg", "0", cvar.ARCHIVE)
-	Scratch1               = cvar.New("scratch1", "0", cvar.NONE)
-	Scratch2               = cvar.New("scratch2", "0", cvar.NONE)
-	Scratch3               = cvar.New("scratch3", "0", cvar.NONE)
-	Scratch4               = cvar.New("scratch4", "0", cvar.NONE)
 	ScreenCenterTime       = cvar.New("scr_centertime", "2", cvar.NONE)
 	ScreenClock            = cvar.New("scr_clock", "0", cvar.NONE)
 	ScreenConsoleAlpha     = cvar.New("scr_conalpha", "0.5", cvar.ARCHIVE)
@@ -152,34 +133,16 @@ var (
 	ScreenStatusbarScale   = cvar.New("scr_sbarscale", "1", cvar.ARCHIVE)
 	ScreenShowFps          = cvar.New("scr_showfps", "0", cvar.NONE)
 	Sensitivity            = cvar.New("sensitivity", "3", cvar.ARCHIVE)
-	ServerAccelerate       = cvar.New("sv_accelerate", "10", cvar.NONE)
-	ServerAim              = cvar.New("sv_aim", "1", cvar.NONE)
-	ServerAltNoClip        = cvar.New("sv_altnoclip", "1", cvar.ARCHIVE)
-	ServerEdgeFriction     = cvar.New("edgefriction", "2", cvar.NONE)
-	ServerFreezeNonClients = cvar.New("sv_freezenonclients", "0", cvar.NONE)
-	ServerFriction         = cvar.New("sv_friction", "4", cvar.NOTIFY|cvar.SERVERINFO)
-	ServerGravity          = cvar.New("sv_gravity", "800", cvar.NOTIFY|cvar.SERVERINFO)
-	ServerIdealPitchScale  = cvar.New("sv_idealpitchscale", "0.8", cvar.NONE)
-	ServerMaxSpeed         = cvar.New("sv_maxspeed", "320", cvar.NOTIFY|cvar.SERVERINFO)
-	ServerMaxVelocity      = cvar.New("sv_maxvelocity", "2000", cvar.NONE)
-	ServerNoStep           = cvar.New("sv_nostep", "0", cvar.NONE)
-	ServerProfile          = cvar.New("serverprofile", "0", cvar.NONE)
-	ServerStopSpeed        = cvar.New("sv_stopspeed", "100", cvar.NONE)
 	ShowPause              = cvar.New("showpause", "1", cvar.NONE)
 	ShowRAM                = cvar.New("showram", "1", cvar.NONE)
 	ShowTurtle             = cvar.New("showturtle", "0", cvar.NONE)
-	Skill                  = cvar.New("skill", "1", cvar.NONE)
 	SoundFilterQuality     = cvar.New("snd_filterquality", "1", cvar.NONE) // 5 on win, 1 on all other
 	SoundMixAhead          = cvar.New("snd_mixahead", "0.1", cvar.ARCHIVE)
 	SoundMixSpeed          = cvar.New("snd_mixspeed", "44100", cvar.NONE)
 	SoundNoExtraUpdate     = cvar.New("snd_noextraupdate", "0", cvar.NONE)
 	SoundShow              = cvar.New("snd_show", "0", cvar.NONE)
 	SoundSpeed             = cvar.New("sndspeed", "11025", cvar.NONE)
-	TeamPlay               = cvar.New("teamplay", "0", cvar.NOTIFY|cvar.SERVERINFO)
-	Temp1                  = cvar.New("temp1", "0", cvar.NONE)
 	Throttle               = cvar.New("sys_throttle", "0.02", cvar.ARCHIVE)
-	TicRate                = cvar.New("sys_ticrate", "0.05", cvar.NONE)
-	TimeLimit              = cvar.New("timelimit", "0", cvar.NOTIFY|cvar.SERVERINFO)
 	VideoBorderLess        = cvar.New("vid_borderless", "0", cvar.ARCHIVE)
 	VideoDesktopFullscreen = cvar.New("vid_desktopfullscreen", "0", cvar.ARCHIVE)
 	VideoFsaa              = cvar.New("vid_fsaa", "0", cvar.ARCHIVE)
@@ -202,9 +165,6 @@ var (
 	ViewKickTime           = cvar.New("v_kicktime", "0.5", cvar.NONE)
 	ViewSize               = cvar.New("viewsize", "100", cvar.ARCHIVE)
 	Volume                 = cvar.New("volume", "0.7", cvar.ARCHIVE)
-
-	// this cvar gets read from within the vm
-	registered = cvar.New("registered", "1", cvar.ROM)
 
 	RNoLerpList = cvar.New("r_nolerp_list", strings.Join([]string{
 		"progs/flame.mdl",
@@ -243,10 +203,6 @@ func Register(c *cvar.Cvars) error {
 	}
 
 	if err := c.Add(BackgroundVolume); err != nil {
-		return err
-	}
-
-	if err := c.Add(Campaign); err != nil {
 		return err
 	}
 
@@ -358,15 +314,7 @@ func Register(c *cvar.Cvars) error {
 		return err
 	}
 
-	if err := c.Add(Coop); err != nil {
-		return err
-	}
-
 	if err := c.Add(Crosshair); err != nil {
-		return err
-	}
-
-	if err := c.Add(DeathMatch); err != nil {
 		return err
 	}
 
@@ -387,14 +335,6 @@ func Register(c *cvar.Cvars) error {
 	}
 
 	if err := c.Add(FovAdapt); err != nil {
-		return err
-	}
-
-	if err := c.Add(FragLimit); err != nil {
-		return err
-	}
-
-	if err := c.Add(GameCfg); err != nil {
 		return err
 	}
 
@@ -494,10 +434,6 @@ func Register(c *cvar.Cvars) error {
 		return err
 	}
 
-	if err := c.Add(HostName); err != nil {
-		return err
-	}
-
 	if err := c.Add(HostSpeeds); err != nil {
 		return err
 	}
@@ -546,19 +482,7 @@ func Register(c *cvar.Cvars) error {
 		return err
 	}
 
-	if err := c.Add(NoExit); err != nil {
-		return err
-	}
-
-	if err := c.Add(NoMonsters); err != nil {
-		return err
-	}
-
 	if err := c.Add(NoSound); err != nil {
-		return err
-	}
-
-	if err := c.Add(Pausable); err != nil {
 		return err
 	}
 
@@ -706,46 +630,6 @@ func Register(c *cvar.Cvars) error {
 		return err
 	}
 
-	if err := c.Add(SameLevel); err != nil {
-		return err
-	}
-
-	if err := c.Add(Saved1); err != nil {
-		return err
-	}
-
-	if err := c.Add(Saved2); err != nil {
-		return err
-	}
-
-	if err := c.Add(Saved3); err != nil {
-		return err
-	}
-
-	if err := c.Add(Saved4); err != nil {
-		return err
-	}
-
-	if err := c.Add(SavedGameCfg); err != nil {
-		return err
-	}
-
-	if err := c.Add(Scratch1); err != nil {
-		return err
-	}
-
-	if err := c.Add(Scratch2); err != nil {
-		return err
-	}
-
-	if err := c.Add(Scratch3); err != nil {
-		return err
-	}
-
-	if err := c.Add(Scratch4); err != nil {
-		return err
-	}
-
 	if err := c.Add(ScreenCenterTime); err != nil {
 		return err
 	}
@@ -810,58 +694,6 @@ func Register(c *cvar.Cvars) error {
 		return err
 	}
 
-	if err := c.Add(ServerAccelerate); err != nil {
-		return err
-	}
-
-	if err := c.Add(ServerAim); err != nil {
-		return err
-	}
-
-	if err := c.Add(ServerAltNoClip); err != nil {
-		return err
-	}
-
-	if err := c.Add(ServerEdgeFriction); err != nil {
-		return err
-	}
-
-	if err := c.Add(ServerFreezeNonClients); err != nil {
-		return err
-	}
-
-	if err := c.Add(ServerFriction); err != nil {
-		return err
-	}
-
-	if err := c.Add(ServerGravity); err != nil {
-		return err
-	}
-
-	if err := c.Add(ServerIdealPitchScale); err != nil {
-		return err
-	}
-
-	if err := c.Add(ServerMaxSpeed); err != nil {
-		return err
-	}
-
-	if err := c.Add(ServerMaxVelocity); err != nil {
-		return err
-	}
-
-	if err := c.Add(ServerNoStep); err != nil {
-		return err
-	}
-
-	if err := c.Add(ServerProfile); err != nil {
-		return err
-	}
-
-	if err := c.Add(ServerStopSpeed); err != nil {
-		return err
-	}
-
 	if err := c.Add(ShowPause); err != nil {
 		return err
 	}
@@ -871,10 +703,6 @@ func Register(c *cvar.Cvars) error {
 	}
 
 	if err := c.Add(ShowTurtle); err != nil {
-		return err
-	}
-
-	if err := c.Add(Skill); err != nil {
 		return err
 	}
 
@@ -902,23 +730,7 @@ func Register(c *cvar.Cvars) error {
 		return err
 	}
 
-	if err := c.Add(TeamPlay); err != nil {
-		return err
-	}
-
-	if err := c.Add(Temp1); err != nil {
-		return err
-	}
-
 	if err := c.Add(Throttle); err != nil {
-		return err
-	}
-
-	if err := c.Add(TicRate); err != nil {
-		return err
-	}
-
-	if err := c.Add(TimeLimit); err != nil {
 		return err
 	}
 
@@ -1010,9 +822,6 @@ func Register(c *cvar.Cvars) error {
 		return err
 	}
 
-	if err := c.Add(registered); err != nil {
-		return err
-	}
 	return nil
 }
 
