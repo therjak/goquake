@@ -314,3 +314,40 @@ func TestHostErrorDrainsSpawnEvents(t *testing.T) {
 		t.Errorf("PollSpawnEvent() = (%+v, true) after HostError, want empty", ev)
 	}
 }
+
+func TestLoadMissingFileDoesNotDisconnect(t *testing.T) {
+	origServer := svTODO
+	svTODO = server.NewServer()
+	origState := cls.state
+	t.Cleanup(func() {
+		pendingLocalConnect = false
+		cls.state = origState
+		svTODO = origServer
+	})
+
+	buf := conlog.NewBuffer(32)
+	origLog := conlog.Default()
+	conlog.SetDefault(buf)
+	t.Cleanup(func() { conlog.SetDefault(origLog) })
+
+	cls.state = ca_connected
+	cmdBuf.AddText("load nonexistent_savegame_xyz\n")
+	if err := cmdBuf.Execute(); err != nil {
+		t.Fatalf("cmdBuf.Execute() err = %v", err)
+	}
+	if cls.state != ca_connected {
+		t.Errorf("cls.state = %v after missing load, want ca_connected", cls.state)
+	}
+	if pendingLocalConnect {
+		t.Errorf("pendingLocalConnect = true after missing load, want false")
+	}
+	if err := svTODO.FlushCommands(); err != nil {
+		t.Fatalf("FlushCommands() err = %v", err)
+	}
+	if ev, ok := svTODO.PollSpawnEvent(); ok {
+		t.Errorf("PollSpawnEvent() = (%+v, true), want no spawn event enqueued", ev)
+	}
+	if !strings.Contains(string(buf.Dump()), "ERROR: couldn't read file.") {
+		t.Errorf("expected read error in conlog, got:\n%s", string(buf.Dump()))
+	}
+}
