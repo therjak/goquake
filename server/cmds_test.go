@@ -278,3 +278,31 @@ func TestServerGameConfigSnapshot(t *testing.T) {
 		t.Errorf("GameConfig() = %+v, want %+v", got, want)
 	}
 }
+
+func TestServerWriteArchivedCvars(t *testing.T) {
+	s := NewServer()
+	s.EnqueueCommand("sv_altnoclip 0")
+	s.EnqueueCommand("saved1 42")
+	s.EnqueueCommand("seta custom_sv_var 7")
+	if err := s.ServerFrame(); err != nil {
+		t.Fatalf("ServerFrame() err = %v", err)
+	}
+
+	var b strings.Builder
+	if err := s.WriteArchivedCvars(&b); err != nil {
+		t.Fatalf("WriteArchivedCvars() err = %v", err)
+	}
+	out := b.String()
+	for _, want := range []string{
+		"sv_altnoclip \"0\"\n",
+		"saved1 \"42\"\n",
+		"seta custom_sv_var \"7\"\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("WriteArchivedCvars() missing %q, got:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "sv_gravity") {
+		t.Errorf("WriteArchivedCvars() should not include non-archived sv_gravity, got:\n%s", out)
+	}
+}
