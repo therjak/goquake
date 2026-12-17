@@ -4,6 +4,7 @@ package quakelib
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -273,5 +274,43 @@ func TestSvProtocolForwardedToServer(t *testing.T) {
 	}
 	if got := svTODO.Protocol(); got != 15 {
 		t.Errorf("svTODO.Protocol() = %d, want 15", got)
+	}
+}
+
+func TestHostErrorDrainsSpawnEvents(t *testing.T) {
+	origServer := svTODO
+	svTODO = server.NewServer()
+	t.Cleanup(func() {
+		pendingLocalConnect = false
+		svTODO = origServer
+	})
+
+	buf := conlog.NewBuffer(32)
+	origLog := conlog.Default()
+	conlog.SetDefault(buf)
+	t.Cleanup(func() { conlog.SetDefault(origLog) })
+
+	// Trigger a failed load so a SpawnEvent{OK: false} is queued on svTODO.
+	pendingLocalConnect = true
+	svTODO.EnqueueCommand("load nonexistent_savegame_xyz")
+	if err := svTODO.FlushCommands(); err != nil {
+		t.Fatalf("FlushCommands() err = %v", err)
+	}
+
+	// Simulate HostError unwinding executeFrame before completePendingLocalConnect runs.
+	func() {
+		defer func() {
+			if r := recover(); r == nil {
+				t.Errorf("expected HostError to panic")
+			}
+		}()
+		HostError(errors.New("simulated spawn error"))
+	}()
+
+	if pendingLocalConnect {
+		t.Errorf("pendingLocalConnect = true after HostError, want false")
+	}
+	if ev, ok := svTODO.PollSpawnEvent(); ok {
+		t.Errorf("PollSpawnEvent() = (%+v, true) after HostError, want empty", ev)
 	}
 }

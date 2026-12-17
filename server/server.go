@@ -189,6 +189,14 @@ func (s *Server) PollSpawnEvent() (SpawnEvent, bool) {
 	}
 }
 
+func (s *Server) clearSpawnEvents() {
+	for {
+		if _, ok := s.PollSpawnEvent(); !ok {
+			return
+		}
+	}
+}
+
 func (s *Server) notifySpawn(ok bool) {
 	if s.spawnEvents == nil {
 		return
@@ -1333,6 +1341,7 @@ func (s *Server) spawnServer(mapName string) error {
 func (s *Server) Shutdown() error {
 	s.clearCommands()
 	s.cbuf.Clear()
+	s.clearSpawnEvents()
 	return s.shutdownActive()
 }
 

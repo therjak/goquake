@@ -352,25 +352,37 @@ func executeFrame() {
 	host.FrameIncrease()
 }
 
+func drainSpawnEvents() {
+	for {
+		if _, ok := svTODO.PollSpawnEvent(); !ok {
+			return
+		}
+	}
+}
+
 func completePendingLocalConnect() {
+	var latest server.SpawnEvent
+	gotEvent := false
 	for {
 		ev, ok := svTODO.PollSpawnEvent()
 		if !ok {
-			return
+			break
 		}
-		if !pendingLocalConnect {
-			continue
-		}
-		pendingLocalConnect = false
-		if !ev.OK {
-			screen.EndLoadingPlaque()
-			return
-		}
-		if err := clEstablishConnection(net.LocalAddress); err != nil {
-			HostError(err)
-		}
-		clientReconnect()
+		latest = ev
+		gotEvent = true
 	}
+	if !gotEvent || !pendingLocalConnect {
+		return
+	}
+	pendingLocalConnect = false
+	if !latest.OK {
+		screen.EndLoadingPlaque()
+		return
+	}
+	if err := clEstablishConnection(net.LocalAddress); err != nil {
+		HostError(err)
+	}
+	clientReconnect()
 }
 
 // Writes key bindings and archived cvars to config.cfg

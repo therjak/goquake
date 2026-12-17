@@ -20,6 +20,7 @@ func HostError(e error) {
 
 	screen.EndLoadingPlaque() // reenable screen updates
 	pendingLocalConnect = false
+	drainSpawnEvents()
 
 	slog.Error("Host_Error", slog.String("err", s))
 
