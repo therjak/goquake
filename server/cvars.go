@@ -138,4 +138,5 @@ type GameConfig struct {
 	Skill      int
 	FragLimit  int
 	TimeLimit  int
+	Gravity    float32
 }

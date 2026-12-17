@@ -181,6 +181,7 @@ func (s *Server) updateConfigSnapshot() {
 		Skill:      int(s.cvars.skill.Value()),
 		FragLimit:  int(s.cvars.fragLimit.Value()),
 		TimeLimit:  int(s.cvars.timeLimit.Value()),
+		Gravity:    s.cvars.serverGravity.Value(),
 	})
 }
 

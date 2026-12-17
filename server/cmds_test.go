@@ -257,6 +257,7 @@ func TestServerGameConfigSnapshot(t *testing.T) {
 	s.EnqueueCommand("skill 3")
 	s.EnqueueCommand("fraglimit 20")
 	s.EnqueueCommand("timelimit 15")
+	s.EnqueueCommand("sv_gravity 400")
 
 	if err := s.ServerFrame(); err != nil {
 		t.Fatalf("ServerFrame() err = %v", err)
@@ -271,6 +272,7 @@ func TestServerGameConfigSnapshot(t *testing.T) {
 		Skill:      3,
 		FragLimit:  20,
 		TimeLimit:  15,
+		Gravity:    400,
 	}
 	if got != want {
 		t.Errorf("GameConfig() = %+v, want %+v", got, want)
