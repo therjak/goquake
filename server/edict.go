@@ -7,7 +7,6 @@ import (
 	"log/slog"
 
 	"goquake/bsp"
-	"goquake/cvars"
 	"goquake/math"
 	"goquake/math/vec"
 	"goquake/progs"
@@ -181,7 +180,7 @@ func (s *Server) loadEntities(data []*bsp.Entity, mapName string) error {
 	inhibit := 0
 	eNr := -1
 
-	currentSkill := int(cvars.Skill.Value())
+	currentSkill := int(s.cvars.skill.Value())
 	// parse ents
 	for _, j := range data {
 		if eNr < 0 {
@@ -198,7 +197,7 @@ func (s *Server) loadEntities(data []*bsp.Entity, mapName string) error {
 		ev := entvars.Get(eNr)
 
 		// remove things from different skill levels or deathmatch
-		if cvars.DeathMatch.Bool() {
+		if s.cvars.deathMatch.Bool() {
 			if (int(ev.SpawnFlags) & SPAWNFLAG_NOT_DEATHMATCH) != 0 {
 				s.vm.edictFree(eNr, s)
 				inhibit++

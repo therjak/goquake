@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"goquake/cbuf"
-	"goquake/cvars"
 	"goquake/filesystem"
 	"goquake/progs"
 	"goquake/protos"
@@ -64,7 +63,7 @@ func (s *Server) saveCmd(sc *SVClient, a cbuf.Arguments) {
 	data := protos.SaveGame_builder{
 		Comment:      saveGameComment(progsdat),
 		SpawnParams:  sc.spawnParams[:], //[]float32
-		CurrentSkill: int32(cvars.Skill.Value()),
+		CurrentSkill: int32(s.cvars.skill.Value()),
 		MapName:      s.name,
 		MapTime:      s.time,
 		LightStyles:  s.lightStyles[:],       //[]string

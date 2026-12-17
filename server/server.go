@@ -17,7 +17,6 @@ import (
 	cmdl "goquake/commandline"
 	"goquake/conlog"
 	"goquake/cvar"
-	"goquake/cvars"
 	"goquake/gametime"
 	"goquake/math"
 	"goquake/math/vec"
@@ -162,27 +161,27 @@ func NewServer(cv *cvar.Cvars) *Server {
 }
 
 func (s *Server) initCallbacks() {
-	cvars.ServerGravity.SetCallback(s.notifyCallback)
-	cvars.ServerFriction.SetCallback(s.notifyCallback)
-	cvars.ServerMaxSpeed.SetCallback(s.notifyCallback)
-	cvars.TimeLimit.SetCallback(s.notifyCallback)
-	cvars.FragLimit.SetCallback(s.notifyCallback)
-	cvars.TeamPlay.SetCallback(s.notifyCallback)
-	cvars.NoExit.SetCallback(s.notifyCallback)
+	s.cvars.serverGravity.SetCallback(s.notifyCallback)
+	s.cvars.friction.SetCallback(s.notifyCallback)
+	s.cvars.maxSpeed.SetCallback(s.notifyCallback)
+	s.cvars.timeLimit.SetCallback(s.notifyCallback)
+	s.cvars.fragLimit.SetCallback(s.notifyCallback)
+	s.cvars.teamPlay.SetCallback(s.notifyCallback)
+	s.cvars.noExit.SetCallback(s.notifyCallback)
 
-	cvars.Coop.SetCallback(func(cv *cvar.Cvar) {
+	s.cvars.coop.SetCallback(func(cv *cvar.Cvar) {
 		conlog.Printf("Changed coop: %v\n", cv.Bool())
 		if cv.Bool() {
-			cvars.DeathMatch.SetByString("0")
+			s.cvars.deathMatch.SetByString("0")
 		}
 	})
-	cvars.DeathMatch.SetCallback(func(cv *cvar.Cvar) {
+	s.cvars.deathMatch.SetCallback(func(cv *cvar.Cvar) {
 		conlog.Printf("Changed deathmatch: %v\n", cv.Bool())
 		if cv.Bool() {
-			cvars.Coop.SetByString("0")
+			s.cvars.coop.SetByString("0")
 		}
 	})
-	cvars.MaxEdicts.SetCallback(func(cv *cvar.Cvar) {
+	s.cvars.maxEdicts.SetCallback(func(cv *cvar.Cvar) {
 		v := int(cv.Value())
 		c := math.Clamp(MIN_EDICTS, v, MAX_EDICTS)
 		if v != c {
@@ -191,7 +190,7 @@ func (s *Server) initCallbacks() {
 			conlog.Printf("Changes to max_edicts will not take effect until the next time a map is loaded.\n")
 		}
 	})
-	cvars.Skill.SetCallback(func(cv *cvar.Cvar) {
+	s.cvars.skill.SetCallback(func(cv *cvar.Cvar) {
 		cs := float32(int(cv.Value() + 0.5))
 		cs = math.Clamp(0, cs, 3)
 		if cv.Value() != cs { // Break recursion
@@ -573,17 +572,17 @@ func (s *Server) impact(e1, e2 int) error {
 	return nil
 }
 
-func CheckVelocity(ent *progs.EntVars) {
-	maxVelocity := cvars.ServerMaxVelocity.Value()
+func (s *Server) checkVelocity(ent *progs.EntVars) {
+	maxVelocity := s.cvars.maxVelocity.Value()
 	for i := range 3 {
 		if ent.Velocity[i] != ent.Velocity[i] {
-			s, _ := progsdat.String(ent.ClassName)
-			slog.Warn("Got a NaN velocity", slog.String("class", s))
+			class, _ := progsdat.String(ent.ClassName)
+			slog.Warn("Got a NaN velocity", slog.String("class", class))
 			ent.Velocity[i] = 0
 		}
 		if ent.Origin[i] != ent.Origin[i] {
-			s, _ := progsdat.String(ent.ClassName)
-			slog.Warn("Got a NaN origin", slog.String("class", s))
+			class, _ := progsdat.String(ent.ClassName)
+			slog.Warn("Got a NaN origin", slog.String("class", class))
 			ent.Origin[i] = 0
 		}
 		if ent.Velocity[i] > maxVelocity {
@@ -890,7 +889,7 @@ func (s *Server) setIdealPitch(player int) {
 	if steps < 2 {
 		return
 	}
-	ev.IdealPitch = -dir * cvars.ServerIdealPitchScale.Value()
+	ev.IdealPitch = -dir * s.cvars.idealPitchScale.Value()
 }
 
 const (
@@ -1041,7 +1040,7 @@ func (s *Server) ChangeLevel(mapName string) error {
 }
 
 func (s *Server) SpawnSaveGameServer(data *protos.SaveGame) error {
-	cvars.Skill.SetValue(float32(data.GetCurrentSkill()))
+	s.cvars.skill.SetValue(float32(data.GetCurrentSkill()))
 	if err := s.SpawnServer(data.GetMapName()); err != nil {
 		return err
 	}
@@ -1099,8 +1098,8 @@ func (s *Server) reset() {
 // This is called at the start of each level
 func (s *Server) SpawnServer(mapName string) error {
 	// let's not have any servers with no name
-	if len(cvars.HostName.String()) == 0 {
-		cvars.HostName.SetByString("UNNAMED")
+	if len(s.cvars.hostName.String()) == 0 {
+		s.cvars.hostName.SetByString("UNNAMED")
 	}
 
 	slog.Debug("SpawnServer", slog.String("mapname", mapName))
@@ -1132,7 +1131,7 @@ func (s *Server) SpawnServer(mapName string) error {
 	s.vm.prog = p
 
 	// allocate server memory
-	s.maxEdicts = int(cvars.MaxEdicts.Value())
+	s.maxEdicts = int(s.cvars.maxEdicts.Value())
 	s.allocEdicts()
 
 	// leave slots at start for clients only
@@ -1170,10 +1169,10 @@ func (s *Server) SpawnServer(mapName string) error {
 	ev.Solid = SOLID_BSP
 	ev.MoveType = progs.MoveTypePush
 
-	if cvars.Coop.Bool() {
+	if s.cvars.coop.Bool() {
 		progsdat.Globals.Coop = 1
 	} else {
-		progsdat.Globals.DeathMatch = cvars.DeathMatch.Value()
+		progsdat.Globals.DeathMatch = s.cvars.deathMatch.Value()
 	}
 	progsdat.Globals.MapName = progsdat.AddString(mapName)
 

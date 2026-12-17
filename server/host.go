@@ -10,10 +10,9 @@ import (
 	cmdl "goquake/commandline"
 	"goquake/conlog"
 	"goquake/cvar"
-	"goquake/cvars"
 )
 
-func HostInit() {
+func (s *Server) HostInit() {
 	// TODO: this is some random stuff and needs cleanup
 	svs.maxClients = 1
 	if cmdl.Dedicated() {
@@ -35,9 +34,9 @@ func HostInit() {
 	svs.maxClientsLimit = max(svs.maxClients, 4)
 	CreateSVClients()
 	if svs.maxClients > 1 {
-		cvars.DeathMatch.SetByString("1")
+		s.cvars.deathMatch.SetByString("1")
 	} else {
-		cvars.DeathMatch.SetByString("0")
+		s.cvars.deathMatch.SetByString("0")
 	}
 }
 
@@ -62,8 +61,8 @@ func newFrameProfile(s *Server) *frameProfile {
 			p.end = func() {}
 		}
 	}
-	f(cvars.ServerProfile.Bool())
-	cvars.ServerProfile.SetCallback(func(cv *cvar.Cvar) {
+	f(s.cvars.profile.Bool())
+	s.cvars.profile.SetCallback(func(cv *cvar.Cvar) {
 		f(cv.Bool())
 	})
 	return p

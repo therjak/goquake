@@ -14,7 +14,6 @@ import (
 
 	"goquake/cbuf"
 	cmdl "goquake/commandline"
-	"goquake/cvars"
 	"goquake/net"
 	"goquake/progs"
 	"goquake/protocol"
@@ -290,7 +289,7 @@ func (s *Server) SendServerinfo(sc *SVClient) {
 
 	sc.msg.WriteByte(svs.maxClients)
 
-	if !cvars.Coop.Bool() && cvars.DeathMatch.Bool() {
+	if !s.cvars.coop.Bool() && s.cvars.deathMatch.Bool() {
 		m.WriteByte(svc.GameDeathmatch)
 	} else {
 		m.WriteByte(svc.GameCoop)
@@ -391,7 +390,7 @@ func (sc *SVClient) ReadClientMessage(s *Server) (bool, error) {
 					s.godCmd(sc, a)
 
 				case "pause":
-					if cvars.Pausable.String() != "1" {
+					if s.cvars.pausable.String() != "1" {
 						sc.Printf("Pause not allowed.\n")
 						continue
 					}
@@ -452,7 +451,7 @@ func (sc *SVClient) ReadClientMessage(s *Server) (bool, error) {
 				case "status":
 					s.statusCmd(sc, s.name)
 				case "say_team":
-					s.sayCmd(sc, true && cvars.TeamPlay.Bool(), a)
+					s.sayCmd(sc, s.cvars.teamPlay.Bool(), a)
 				case "say":
 					s.sayCmd(sc, false, a)
 				}
@@ -1103,7 +1102,7 @@ func (s *Server) nameCmd(sc *SVClient, a cbuf.Arguments) *protos.UpdateName {
 
 func (s *Server) statusCmd(sc *SVClient, mapname string) {
 	const baseVersion = 1.09
-	sc.Printf("host:    %s\n", cvars.HostName.String())
+	sc.Printf("host:    %s\n", s.cvars.hostName.String())
 	sc.Printf("version: %4.2f\n", baseVersion)
 	sc.Printf("tcp/ip:  %s\n", net.Address())
 	sc.Printf("map:     %s\n", mapname)
