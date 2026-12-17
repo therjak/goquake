@@ -125,7 +125,7 @@ func (s *Server) loadCmd(a cbuf.Arguments) error {
 		return err
 	}
 
-	if err := s.SpawnSaveGameServer(data); err != nil {
+	if err := s.spawnSaveGameServer(data); err != nil {
 		conlog.Printf("Couldn't load map\n")
 		s.notifySpawn(false)
 		return err

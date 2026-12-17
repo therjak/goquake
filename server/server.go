@@ -348,7 +348,7 @@ func (s *Server) ActiveClients() int {
 	return c
 }
 
-func (s *Server) ResetServerFlags() {
+func (s *Server) resetServerFlags() {
 	svs.serverFlags = 0
 }
 
@@ -1138,19 +1138,19 @@ func (s *Server) saveSpawnparms() error {
 	return nil
 }
 
-func (s *Server) ChangeLevel(mapName string) error {
+func (s *Server) changeLevel(mapName string) error {
 	if err := s.saveSpawnparms(); err != nil {
 		return err
 	}
-	if err := s.SpawnServer(mapName); err != nil {
+	if err := s.spawnServer(mapName); err != nil {
 		return fmt.Errorf("cannot run map %s: %w", mapName, err)
 	}
 	return nil
 }
 
-func (s *Server) SpawnSaveGameServer(data *protos.SaveGame) error {
+func (s *Server) spawnSaveGameServer(data *protos.SaveGame) error {
 	s.cvars.skill.SetValue(float32(data.GetCurrentSkill()))
-	if err := s.SpawnServer(data.GetMapName()); err != nil {
+	if err := s.spawnServer(data.GetMapName()); err != nil {
 		return err
 	}
 	// pause until all clients connect
@@ -1166,12 +1166,12 @@ func (s *Server) SpawnSaveGameServer(data *protos.SaveGame) error {
 	return nil
 }
 
-func (s *Server) ResetServer() error {
+func (s *Server) resetServer() error {
 	if !s.active {
 		return nil
 	}
 	mapname := s.name // s.name gets cleared in spawnserver
-	if err := s.SpawnServer(mapname); err != nil {
+	if err := s.spawnServer(mapname); err != nil {
 		return fmt.Errorf("cannot restart map %s: %w", mapname, err)
 	}
 	return nil
@@ -1205,7 +1205,7 @@ func (s *Server) reset() {
 }
 
 // This is called at the start of each level
-func (s *Server) SpawnServer(mapName string) error {
+func (s *Server) spawnServer(mapName string) error {
 	// let's not have any servers with no name
 	if len(s.cvars.hostName.String()) == 0 {
 		s.cvars.hostName.SetByString("UNNAMED")

@@ -35,23 +35,7 @@ var (
 )
 
 func svProtocol(a cbuf.Arguments) error {
-	args := a.Args()[1:]
-	switch len(args) {
-	default:
-		conlog.Printf("usage: sv_protocol <protocol>\n")
-	case 0:
-		conlog.Printf(`"sv_protocol" is "%v"`+"\n", svTODO.Protocol())
-	case 1:
-		i := args[0].Int()
-		if err := svTODO.SetProtocol(i); err != nil {
-			conlog.Printf("sv_protocol must be %v or %v or %v\n",
-				protocol.NetQuake, protocol.FitzQuake, protocol.RMQ)
-			return nil
-		}
-		if svTODO.Active() {
-			conlog.Printf("changes will not take effect until the next level load.\n")
-		}
-	}
+	svTODO.EnqueueCommand(a.Full())
 	return nil
 }
 

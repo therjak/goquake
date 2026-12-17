@@ -258,3 +258,20 @@ func TestFlushCommandsPersistsArchivedCvarsBeforeConfigWrite(t *testing.T) {
 		t.Errorf("writeCvarVariables() missing sv_altnoclip \"0\", got:\n%s", buf.String())
 	}
 }
+
+func TestSvProtocolForwardedToServer(t *testing.T) {
+	origServer := svTODO
+	svTODO = server.NewServer()
+	t.Cleanup(func() { svTODO = origServer })
+
+	cmdBuf.AddText("sv_protocol 15\n")
+	if err := cmdBuf.Execute(); err != nil {
+		t.Fatalf("cmdBuf.Execute() err = %v", err)
+	}
+	if err := svTODO.ServerFrame(); err != nil {
+		t.Fatalf("ServerFrame() err = %v", err)
+	}
+	if got := svTODO.Protocol(); got != 15 {
+		t.Errorf("svTODO.Protocol() = %d, want 15", got)
+	}
+}

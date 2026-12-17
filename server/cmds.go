@@ -98,11 +98,11 @@ func (s *Server) changelevelCmd(a cbuf.Arguments) error {
 		conlog.Printf("cannot find map %s\n", level)
 		return nil
 	}
-	return s.ChangeLevel(level)
+	return s.changeLevel(level)
 }
 
 func (s *Server) restartCmd(_ cbuf.Arguments) error {
-	return s.ResetServer()
+	return s.resetServer()
 }
 
 func (s *Server) mapCmd(a cbuf.Arguments) error {
@@ -119,9 +119,9 @@ func (s *Server) mapCmd(a cbuf.Arguments) error {
 		s.notifySpawn(false)
 		return err
 	}
-	s.ResetServerFlags()
+	s.resetServerFlags()
 	mapName := strings.TrimSuffix(args[0].String(), ".bsp")
-	err := s.SpawnServer(mapName)
+	err := s.spawnServer(mapName)
 	s.notifySpawn(err == nil)
 	return err
 }
