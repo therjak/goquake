@@ -19,18 +19,7 @@ func init() {
 }
 
 func listenCmd(a cbuf.Arguments) error {
-	args := a.Args()[1:]
-	switch c := len(args); c {
-	case 1:
-		arg := args[0].Bool()
-		if arg {
-			svTODO.Listen()
-		} else {
-			svTODO.StopListen()
-		}
-	default:
-		conlog.Printf("listen is %t", svTODO.Listening())
-	}
+	svTODO.EnqueueCommand(a.Full())
 	return nil
 }
 
@@ -55,32 +44,6 @@ func portCmd(a cbuf.Arguments) error {
 }
 
 func maxPlayersCmd(a cbuf.Arguments) error {
-	args := a.Args()[1:]
-	switch c := len(args); c {
-	default:
-		conlog.Printf("maxplayers is %d", svTODO.MaxClients())
-	case 1:
-		if ServerActive() {
-			conlog.Printf("maxplayers can not be changed while a server is running")
-			return nil
-		}
-		arg := max(args[0].Int(), 1)
-		if svTODO.MaxClientsLimit() < arg {
-			arg = svTODO.MaxClientsLimit()
-			conlog.Printf("maxplayers set to %d", arg)
-		}
-		svTODO.SetMaxClients(arg)
-		if arg == 1 && svTODO.Listening() {
-			svTODO.StopListen()
-		}
-		if arg > 1 && !svTODO.Listening() {
-			svTODO.Listen()
-		}
-		if arg == 1 {
-			svTODO.EnqueueCommand("deathmatch 0")
-		} else if !svTODO.GameConfig().Coop {
-			svTODO.EnqueueCommand("deathmatch 1")
-		}
-	}
+	svTODO.EnqueueCommand(a.Full())
 	return nil
 }

@@ -340,3 +340,54 @@ func TestServerShutdownActivePreservesQueuedCommands(t *testing.T) {
 		t.Errorf("GameConfig().Skill = %d, want 2", cfg.Skill)
 	}
 }
+
+func TestServerMaxPlayersFIFO(t *testing.T) {
+	origMaxClients := svs.maxClients
+	origMaxClientsLimit := svs.maxClientsLimit
+	t.Cleanup(func() {
+		svs.maxClients = origMaxClients
+		svs.maxClientsLimit = origMaxClientsLimit
+	})
+
+	svs.maxClients = 1
+	svs.maxClientsLimit = 4
+
+	s := NewServer()
+	t.Cleanup(s.StopListen)
+
+	// coop 1 followed by maxplayers 4 in the same frame must see coop=true
+	// and keep deathmatch=false.
+	s.EnqueueCommand("coop 1")
+	s.EnqueueCommand("maxplayers 4")
+	if err := s.ServerFrame(); err != nil {
+		t.Fatalf("ServerFrame() err = %v", err)
+	}
+	if got := s.MaxClients(); got != 4 {
+		t.Errorf("MaxClients() = %d, want 4", got)
+	}
+	if cfg := s.GameConfig(); !cfg.Coop || cfg.DeathMatch {
+		t.Errorf("after coop 1 + maxplayers 4: GameConfig() = %+v, want Coop=true DeathMatch=false", cfg)
+	}
+
+	// coop 0 followed by maxplayers 4 enables deathmatch.
+	s.EnqueueCommand("coop 0")
+	s.EnqueueCommand("maxplayers 4")
+	if err := s.ServerFrame(); err != nil {
+		t.Fatalf("ServerFrame() err = %v", err)
+	}
+	if cfg := s.GameConfig(); cfg.Coop || !cfg.DeathMatch {
+		t.Errorf("after coop 0 + maxplayers 4: GameConfig() = %+v, want Coop=false DeathMatch=true", cfg)
+	}
+
+	// maxplayers 1 disables deathmatch.
+	s.EnqueueCommand("maxplayers 1")
+	if err := s.ServerFrame(); err != nil {
+		t.Fatalf("ServerFrame() err = %v", err)
+	}
+	if got := s.MaxClients(); got != 1 {
+		t.Errorf("MaxClients() = %d, want 1", got)
+	}
+	if cfg := s.GameConfig(); cfg.DeathMatch {
+		t.Errorf("after maxplayers 1: GameConfig().DeathMatch = true, want false")
+	}
+}
