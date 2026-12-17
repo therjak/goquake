@@ -35,7 +35,7 @@ type qNetSetupMenu struct {
 
 func (m *qNetSetupMenu) update() {
 	m.playername = cvars.ClientName.String()
-	m.hostname = cvars.HostName.String()
+	m.hostname = svTODO.GameConfig().HostName
 	c := int(cvars.ClientColor.Value())
 	m.topColor = c >> 4
 	m.bottomColor = c & 15
@@ -199,8 +199,8 @@ func (mi *netSetupAcceptMenuItem) Enter() {
 	if m.playername != cvars.ClientName.String() {
 		cmdBuf.AddText(fmt.Sprintf("name \"%s\"\n", m.playername))
 	}
-	if m.hostname != cvars.HostName.String() {
-		cvars.HostName.SetByString(m.hostname)
+	if m.hostname != svTODO.GameConfig().HostName {
+		svTODO.EnqueueCommand(fmt.Sprintf("hostname \"%s\"", m.hostname))
 	}
 	c := int(cvars.ClientColor.Value())
 	if m.topColor != (c>>4) || m.bottomColor != (c&15) {

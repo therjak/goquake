@@ -248,3 +248,31 @@ func TestServerCvarsIsolated(t *testing.T) {
 		t.Errorf("s2 sv_gravity = %q, want %q", got, "800")
 	}
 }
+
+func TestServerGameConfigSnapshot(t *testing.T) {
+	s := NewServer()
+	s.EnqueueCommand(`hostname "My Quake Server"`)
+	s.EnqueueCommand("coop 1")
+	s.EnqueueCommand("teamplay 2")
+	s.EnqueueCommand("skill 3")
+	s.EnqueueCommand("fraglimit 20")
+	s.EnqueueCommand("timelimit 15")
+
+	if err := s.ServerFrame(); err != nil {
+		t.Fatalf("ServerFrame() err = %v", err)
+	}
+
+	got := s.GameConfig()
+	want := GameConfig{
+		HostName:   "My Quake Server",
+		Coop:       true,
+		DeathMatch: false,
+		TeamPlay:   2,
+		Skill:      3,
+		FragLimit:  20,
+		TimeLimit:  15,
+	}
+	if got != want {
+		t.Errorf("GameConfig() = %+v, want %+v", got, want)
+	}
+}

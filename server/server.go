@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"goquake/alias"
@@ -132,6 +133,7 @@ type Server struct {
 	cmdMu    sync.Mutex
 	cmdQueue []string
 
+	config  atomic.Pointer[GameConfig]
 	profile *frameProfile
 }
 
@@ -158,7 +160,28 @@ func NewServer() *Server {
 	s.initCommands(sc.registry)
 	s.profile = newFrameProfile(s)
 	s.initCallbacks()
+	s.updateConfigSnapshot()
 	return s
+}
+
+// GameConfig returns a goroutine-safe snapshot of the server's game settings.
+func (s *Server) GameConfig() GameConfig {
+	if cfg := s.config.Load(); cfg != nil {
+		return *cfg
+	}
+	return GameConfig{}
+}
+
+func (s *Server) updateConfigSnapshot() {
+	s.config.Store(&GameConfig{
+		HostName:   s.cvars.hostName.String(),
+		Coop:       s.cvars.coop.Bool(),
+		DeathMatch: s.cvars.deathMatch.Bool(),
+		TeamPlay:   int(s.cvars.teamPlay.Value()),
+		Skill:      int(s.cvars.skill.Value()),
+		FragLimit:  int(s.cvars.fragLimit.Value()),
+		TimeLimit:  int(s.cvars.timeLimit.Value()),
+	})
 }
 
 func (s *Server) initCallbacks() {
@@ -170,17 +193,22 @@ func (s *Server) initCallbacks() {
 	s.cvars.teamPlay.SetCallback(s.notifyCallback)
 	s.cvars.noExit.SetCallback(s.notifyCallback)
 
+	s.cvars.hostName.SetCallback(func(*cvar.Cvar) {
+		s.updateConfigSnapshot()
+	})
 	s.cvars.coop.SetCallback(func(cv *cvar.Cvar) {
 		conlog.Printf("Changed coop: %v\n", cv.Bool())
 		if cv.Bool() {
 			s.cvars.deathMatch.SetByString("0")
 		}
+		s.updateConfigSnapshot()
 	})
 	s.cvars.deathMatch.SetCallback(func(cv *cvar.Cvar) {
 		conlog.Printf("Changed deathmatch: %v\n", cv.Bool())
 		if cv.Bool() {
 			s.cvars.coop.SetByString("0")
 		}
+		s.updateConfigSnapshot()
 	})
 	s.cvars.maxEdicts.SetCallback(func(cv *cvar.Cvar) {
 		v := int(cv.Value())
@@ -197,6 +225,7 @@ func (s *Server) initCallbacks() {
 		if cv.Value() != cs { // Break recursion
 			cv.SetValue(cs)
 		}
+		s.updateConfigSnapshot()
 	})
 }
 
@@ -262,6 +291,7 @@ func (s *Server) NewSeed(seed uint32) {
 }
 
 func (s *Server) notifyCallback(cv *cvar.Cvar) {
+	s.updateConfigSnapshot()
 	if !s.Active() {
 		return
 	}

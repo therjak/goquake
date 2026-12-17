@@ -127,3 +127,15 @@ func IsServerCvar(name string) bool {
 	_, ok := serverCvarNames[name]
 	return ok
 }
+
+// GameConfig is an immutable, goroutine-safe snapshot of server settings
+// displayed or configured by client menus.
+type GameConfig struct {
+	HostName   string
+	Coop       bool
+	DeathMatch bool
+	TeamPlay   int
+	Skill      int
+	FragLimit  int
+	TimeLimit  int
+}
