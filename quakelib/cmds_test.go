@@ -236,3 +236,25 @@ func TestSingleAndMultiplayerStartSequencesPreserveCvars(t *testing.T) {
 		t.Errorf("after multiplayer sequence: MaxClients() = %d, want 4", got)
 	}
 }
+
+func TestFlushCommandsPersistsArchivedCvarsBeforeConfigWrite(t *testing.T) {
+	origServer := svTODO
+	svTODO = server.NewServer()
+	t.Cleanup(func() { svTODO = origServer })
+
+	cmdBuf.AddText("sv_altnoclip 0\n")
+	if err := cmdBuf.Execute(); err != nil {
+		t.Fatalf("cmdBuf.Execute() err = %v", err)
+	}
+	if err := svTODO.FlushCommands(); err != nil {
+		t.Fatalf("FlushCommands() err = %v", err)
+	}
+
+	var buf bytes.Buffer
+	if err := writeCvarVariables(&buf); err != nil {
+		t.Fatalf("writeCvarVariables() err = %v", err)
+	}
+	if !strings.Contains(buf.String(), "sv_altnoclip \"0\"\n") {
+		t.Errorf("writeCvarVariables() missing sv_altnoclip \"0\", got:\n%s", buf.String())
+	}
+}

@@ -29,6 +29,7 @@ func (s *Server) initCommands(cv *cvar.Cvars) {
 	must(s.commands.Add("changelevel", s.changelevelCmd))
 	must(s.commands.Add("restart", s.restartCmd))
 	must(s.commands.Add("map", s.mapCmd))
+	must(s.commands.Add("load", s.loadCmd))
 	must(s.commands.Add("listen", s.listenCmd))
 	must(s.commands.Add("maxplayers", s.maxPlayersCmd))
 	must(s.commands.Add("echo", s.echoCmd))

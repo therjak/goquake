@@ -87,7 +87,9 @@ func (p *frameProfile) endFunc() {
 	conlog.Printf("serverprofile: %2d clients %v\n", p.server.ActiveClients(), div.String())
 }
 
-func (s *Server) ServerFrame() error {
+// FlushCommands drains and executes any queued server commands and refreshes
+// archived cvar snapshots without advancing the simulation frame.
+func (s *Server) FlushCommands() error {
 	s.drainCommands()
 	hadCmds := s.cbuf.Buf() != ""
 	if err := s.cbuf.Execute(); err != nil {
@@ -95,6 +97,13 @@ func (s *Server) ServerFrame() error {
 	}
 	if hadCmds {
 		s.updateArchivedCvars()
+	}
+	return nil
+}
+
+func (s *Server) ServerFrame() error {
+	if err := s.FlushCommands(); err != nil {
+		return err
 	}
 	if !s.active {
 		return nil
