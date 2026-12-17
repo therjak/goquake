@@ -115,11 +115,14 @@ func (s *Server) mapCmd(a cbuf.Arguments) error {
 		return nil
 	}
 	if err := s.shutdownActive(); err != nil {
+		s.notifySpawn(false)
 		return err
 	}
 	s.ResetServerFlags()
 	mapName := strings.TrimSuffix(args[0].String(), ".bsp")
-	return s.SpawnServer(mapName)
+	err := s.SpawnServer(mapName)
+	s.notifySpawn(err == nil)
+	return err
 }
 
 func (s *Server) listenCmd(a cbuf.Arguments) error {

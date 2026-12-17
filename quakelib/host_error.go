@@ -19,6 +19,7 @@ func HostError(e error) {
 	hostRecursionCheck = true
 
 	screen.EndLoadingPlaque() // reenable screen updates
+	pendingLocalConnect = false
 
 	slog.Error("Host_Error", slog.String("err", s))
 

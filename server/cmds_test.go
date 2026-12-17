@@ -391,3 +391,47 @@ func TestServerMaxPlayersFIFO(t *testing.T) {
 		t.Errorf("after maxplayers 1: GameConfig().DeathMatch = true, want false")
 	}
 }
+
+func TestServerSpawnEvents(t *testing.T) {
+	s := NewServer()
+
+	if _, ok := s.PollSpawnEvent(); ok {
+		t.Fatal("PollSpawnEvent() returned event before any spawn")
+	}
+
+	s.notifySpawn(true)
+	s.notifySpawn(false)
+
+	ev, ok := s.PollSpawnEvent()
+	if !ok || !ev.OK {
+		t.Fatalf("first PollSpawnEvent() = (%+v, %v), want ({OK:true}, true)", ev, ok)
+	}
+	ev, ok = s.PollSpawnEvent()
+	if !ok || ev.OK {
+		t.Fatalf("second PollSpawnEvent() = (%+v, %v), want ({OK:false}, true)", ev, ok)
+	}
+	if _, ok := s.PollSpawnEvent(); ok {
+		t.Fatal("PollSpawnEvent() returned unexpected third event")
+	}
+
+	// Overflowing the buffer must never block and should keep the latest events.
+	for i := 0; i < 10; i++ {
+		s.notifySpawn(i%2 == 0)
+	}
+	var last SpawnEvent
+	count := 0
+	for {
+		ev, ok := s.PollSpawnEvent()
+		if !ok {
+			break
+		}
+		last = ev
+		count++
+	}
+	if count != cap(s.spawnEvents) {
+		t.Errorf("drained %d events, want %d", count, cap(s.spawnEvents))
+	}
+	if last.OK {
+		t.Errorf("last event OK = true, want false (i=9)")
+	}
+}
