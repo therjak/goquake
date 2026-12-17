@@ -424,5 +424,5 @@ func writeCvarVariables(w io.Writer) error {
 			}
 		}
 	}
-	return nil
+	return svTODO.WriteArchivedCvars(w)
 }

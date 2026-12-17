@@ -3,6 +3,7 @@
 package quakelib
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
@@ -51,5 +52,34 @@ func TestForwardServerCvarCommands(t *testing.T) {
 	}
 	if !strings.Contains(logged, `"pausable" is "0"`) {
 		t.Errorf("expected server pausable to be 0, log:\n%s", logged)
+	}
+}
+
+func TestWriteCvarVariablesIncludesServerArchivedCvars(t *testing.T) {
+	origServer := svTODO
+	svTODO = server.NewServer()
+	t.Cleanup(func() { svTODO = origServer })
+
+	cmdBuf.AddText("sv_altnoclip 0\n")
+	cmdBuf.AddText("saved2 99\n")
+	if err := cmdBuf.Execute(); err != nil {
+		t.Fatalf("cmdBuf.Execute() err = %v", err)
+	}
+	if err := svTODO.ServerFrame(); err != nil {
+		t.Fatalf("svTODO.ServerFrame() err = %v", err)
+	}
+
+	var buf bytes.Buffer
+	if err := writeCvarVariables(&buf); err != nil {
+		t.Fatalf("writeCvarVariables() err = %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"sv_altnoclip \"0\"\n",
+		"saved2 \"99\"\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("writeCvarVariables() missing %q", want)
+		}
 	}
 }

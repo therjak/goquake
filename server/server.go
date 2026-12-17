@@ -4,9 +4,11 @@ package server
 
 import (
 	"fmt"
+	"io"
 	"log"
 	"log/slog"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -133,8 +135,9 @@ type Server struct {
 	cmdMu    sync.Mutex
 	cmdQueue []string
 
-	config  atomic.Pointer[GameConfig]
-	profile *frameProfile
+	config      atomic.Pointer[GameConfig]
+	archivedCfg atomic.Pointer[string]
+	profile     *frameProfile
 }
 
 var (
@@ -161,7 +164,34 @@ func NewServer() *Server {
 	s.profile = newFrameProfile(s)
 	s.initCallbacks()
 	s.updateConfigSnapshot()
+	s.updateArchivedCvars()
 	return s
+}
+
+// WriteArchivedCvars writes archived server cvars in config.cfg format.
+// It is safe to call from any goroutine.
+func (s *Server) WriteArchivedCvars(w io.Writer) error {
+	cfg := s.archivedCfg.Load()
+	if cfg == nil || *cfg == "" {
+		return nil
+	}
+	_, err := io.WriteString(w, *cfg)
+	return err
+}
+
+func (s *Server) updateArchivedCvars() {
+	var b strings.Builder
+	for _, c := range s.cvars.registry.All() {
+		if !c.Archive() {
+			continue
+		}
+		if c.UserDefined() || c.SetA() {
+			b.WriteString("seta ")
+		}
+		fmt.Fprintf(&b, "%s \"%s\"\n", c.Name(), c.String())
+	}
+	cfg := b.String()
+	s.archivedCfg.Store(&cfg)
 }
 
 // GameConfig returns a goroutine-safe snapshot of the server's game settings.
@@ -228,6 +258,16 @@ func (s *Server) initCallbacks() {
 		}
 		s.updateConfigSnapshot()
 	})
+
+	updateArchived := func(*cvar.Cvar) {
+		s.updateArchivedCvars()
+	}
+	s.cvars.altNoClip.SetCallback(updateArchived)
+	s.cvars.saved1.SetCallback(updateArchived)
+	s.cvars.saved2.SetCallback(updateArchived)
+	s.cvars.saved3.SetCallback(updateArchived)
+	s.cvars.saved4.SetCallback(updateArchived)
+	s.cvars.savedGameCfg.SetCallback(updateArchived)
 }
 
 func (s *Server) Map() string {

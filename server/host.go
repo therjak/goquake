@@ -89,8 +89,12 @@ func (p *frameProfile) endFunc() {
 
 func (s *Server) ServerFrame() error {
 	s.drainCommands()
+	hadCmds := s.cbuf.Buf() != ""
 	if err := s.cbuf.Execute(); err != nil {
 		return err
+	}
+	if hadCmds {
+		s.updateArchivedCvars()
 	}
 	if !s.active {
 		return nil
