@@ -4,10 +4,13 @@ package quakelib
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"goquake/conlog"
+	"goquake/cvars"
 	"goquake/server"
 )
 
@@ -81,5 +84,69 @@ func TestWriteCvarVariablesIncludesServerArchivedCvars(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("writeCvarVariables() missing %q", want)
 		}
+	}
+}
+
+func TestClientServerCvarsConcurrent(t *testing.T) {
+	origServer := svTODO
+	svTODO = server.NewServer()
+	t.Cleanup(func() { svTODO = origServer })
+
+	origFov := cvars.Fov.String()
+	t.Cleanup(func() { cvars.Fov.SetByString(origFov) })
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				if err := svTODO.ServerFrame(); err != nil {
+					t.Errorf("ServerFrame() err = %v", err)
+					return
+				}
+			}
+		}
+	}()
+
+	var buf bytes.Buffer
+	for i := 0; i < 100; i++ {
+		// Client hot-path reads & writes
+		_ = cvars.Fov.Value()
+		_ = cvars.RDrawEntities.Bool()
+		cvars.Fov.SetValue(float32(90 + i%20))
+
+		// Forward server cvar updates via client command buffer
+		cmdBuf.AddText(fmt.Sprintf("sv_gravity %d\n", 400+i))
+		cmdBuf.AddText(fmt.Sprintf("teamplay %d\n", i%3))
+		cmdBuf.AddText(fmt.Sprintf("saved1 %d\n", i))
+		if err := cmdBuf.Execute(); err != nil {
+			t.Fatalf("cmdBuf.Execute() err = %v", err)
+		}
+
+		// Concurrent client reads of server snapshots
+		cfg := svTODO.GameConfig()
+		_ = cfg.Gravity
+		_ = cfg.TeamPlay
+
+		buf.Reset()
+		if err := writeCvarVariables(&buf); err != nil {
+			t.Fatalf("writeCvarVariables() err = %v", err)
+		}
+	}
+
+	close(stop)
+	wg.Wait()
+
+	// Drain any remaining enqueued commands on the server.
+	if err := svTODO.ServerFrame(); err != nil {
+		t.Fatalf("final ServerFrame() err = %v", err)
+	}
+	if got := svTODO.GameConfig().Gravity; got != 499 {
+		t.Errorf("final Gravity = %v, want 499", got)
 	}
 }
