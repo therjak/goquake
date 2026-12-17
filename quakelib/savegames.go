@@ -2,12 +2,17 @@
 package quakelib
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 
 	"goquake/cbuf"
 	cmdl "goquake/commandline"
 	"goquake/conlog"
+	"goquake/filesystem"
+	"goquake/protos"
+
+	"google.golang.org/protobuf/proto"
 )
 
 func init() {
@@ -45,6 +50,23 @@ func loadGame(a cbuf.Arguments) error {
 
 	// stop demo loop in case this fails
 	cls.demoNum = -1
+
+	fullname := filepath.Join(filesystem.GameDir(), filename)
+	if filepath.Ext(fullname) != ".sav" {
+		fullname += ".sav"
+	}
+
+	in, err := os.ReadFile(fullname)
+	if err != nil {
+		conlog.Printf("ERROR: couldn't read file.\n")
+		screen.EndLoadingPlaque()
+		return nil
+	}
+	if err := proto.Unmarshal(in, &protos.SaveGame{}); err != nil {
+		conlog.Printf("failed to decode savegame.\n")
+		screen.EndLoadingPlaque()
+		return nil
+	}
 
 	if err := cls.disconnectClient(); err != nil {
 		return err

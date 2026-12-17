@@ -377,6 +377,11 @@ func completePendingLocalConnect() {
 	pendingLocalConnect = false
 	if !latest.OK {
 		screen.EndLoadingPlaque()
+		if cls.state == ca_disconnected && ServerActive() {
+			if err := hostShutdownServer(); err != nil {
+				HostError(err)
+			}
+		}
 		return
 	}
 	if err := clEstablishConnection(net.LocalAddress); err != nil {
