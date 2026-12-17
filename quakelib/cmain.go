@@ -151,6 +151,9 @@ func CallCMain() error {
 		if err := cmdBuf.Execute(); err != nil {
 			return err
 		}
+		if err := svTODO.ServerFrame(); err != nil {
+			return err
+		}
 		if !svTODO.Active() {
 			cmdBuf.AddText("map start\n")
 		}

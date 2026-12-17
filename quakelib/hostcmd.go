@@ -3,7 +3,6 @@ package quakelib
 
 import (
 	"fmt"
-	"strings"
 
 	"goquake/cbuf"
 	cmdl "goquake/commandline"
@@ -11,7 +10,6 @@ import (
 	"goquake/cvars"
 	"goquake/filesystem"
 	"goquake/keys"
-	"goquake/net"
 	"goquake/version"
 )
 
@@ -302,10 +300,7 @@ func hostMap(a cbuf.Arguments) error {
 	// stop demo loop in case this fails
 	cls.demoNum = -1
 
-	if err := cls.Disconnect(); err != nil {
-		return err
-	}
-	if err := hostShutdownServer(); err != nil {
+	if err := cls.disconnectClient(); err != nil {
 		return err
 	}
 
@@ -316,21 +311,8 @@ func hostMap(a cbuf.Arguments) error {
 	keyDestination = keys.Game // remove console or menu
 	screen.BeginLoadingPlaque()
 
-	svTODO.ResetServerFlags() // haven't completed an episode yet
-
-	mapName := args[0].String()
-	mapName = strings.TrimSuffix(mapName, ".bsp")
-
-	if err := svTODO.SpawnServer(mapName); err != nil {
-		return err
-	}
-
-	if !cmdl.Dedicated() {
-		if err := clEstablishConnection(net.LocalAddress); err != nil {
-			return err
-		}
-		clientReconnect()
-	}
+	pendingLocalConnect = !cmdl.Dedicated()
+	svTODO.EnqueueCommand(a.Full())
 	return nil
 }
 

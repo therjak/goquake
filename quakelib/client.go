@@ -486,9 +486,9 @@ func (c *ClientStatic) getMessage() int {
 	return r
 }
 
-// Sends a disconnect message to the server
-// This is also called on Host_Error, so it shouldn't cause any errors
-func (c *ClientStatic) Disconnect() error {
+// disconnectClient tears down the client-side connection and demo state
+// without shutting down a local server.
+func (c *ClientStatic) disconnectClient() error {
 	if keyDestination == keys.Message {
 		// don't get stuck in chat mode
 		chatEnd()
@@ -497,7 +497,6 @@ func (c *ClientStatic) Disconnect() error {
 	// stop sounds (especially looping!)
 	snd.StopAll()
 
-	// if running a local server, shut it down
 	if c.demoPlayback {
 		c.stopPlayback()
 	} else if c.state == ca_connected {
@@ -517,11 +516,6 @@ func (c *ClientStatic) Disconnect() error {
 		cls.connection.Close()
 
 		c.state = ca_disconnected
-		if ServerActive() {
-			if err := hostShutdownServer(); err != nil {
-				return err
-			}
-		}
 	}
 
 	c.demoPlayback = false
@@ -529,6 +523,22 @@ func (c *ClientStatic) Disconnect() error {
 	c.demoPaused = false
 	c.signon = 0
 	cl.intermission = 0
+	return nil
+}
+
+// Sends a disconnect message to the server
+// This is also called on Host_Error, so it shouldn't cause any errors
+func (c *ClientStatic) Disconnect() error {
+	wasConnected := c.state == ca_connected && !c.demoPlayback
+	if err := c.disconnectClient(); err != nil {
+		return err
+	}
+	// if running a local server, shut it down
+	if wasConnected && ServerActive() {
+		if err := hostShutdownServer(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
