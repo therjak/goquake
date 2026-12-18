@@ -144,8 +144,7 @@ func CallCMain() error {
 	}
 
 	r := newRunner(cmdl.Dedicated())
-	r.run()
-	return nil
+	return r.run()
 }
 
 func shaderInit() error {
@@ -196,6 +195,7 @@ func runWindow() {
 }
 
 type runner struct {
+	dedicated    bool
 	handleWindow func()
 }
 
@@ -203,21 +203,23 @@ func newRunner(dedicated bool) *runner {
 	switch dedicated {
 	case true:
 		return &runner{
+			dedicated:    true,
 			handleWindow: func() {},
 		}
 	default:
 		return &runner{
+			dedicated:    false,
 			handleWindow: runWindow,
 		}
 	}
 }
 
-func (r *runner) run() {
+func (r *runner) run() error {
 	oldtime := time.Now()
 	for {
 		select {
 		case <-quitChan:
-			return
+			return nil
 		default:
 			r.handleWindow()
 			timediff := time.Since(oldtime)
@@ -226,13 +228,49 @@ func (r *runner) run() {
 				w := time.Duration(cvars.Throttle.Value()*float32(time.Second)) - timediff
 				time.Sleep(w)
 			}
-			r.frame()
+			if err := r.frame(); err != nil {
+				if r.dedicated {
+					slog.Error("Host error", slog.Any("err", err))
+					if svTODO.Active() {
+						if serr := hostShutdownServer(); serr != nil {
+							slog.Error("Server shutdown failed during host error", slog.Any("err", serr))
+						}
+					}
+					shutdown()
+					return fmt.Errorf("host error: %w", err)
+				}
+				handleFrameError(err)
+			}
 		}
 	}
 }
 
-func (r *runner) frame() {
-	executeFrame()
+func (r *runner) frame() error {
+	return executeFrame()
+}
+
+func handleFrameError(err error) {
+	screen.EndLoadingPlaque() // reenable screen updates
+	pendingLocalConnect = false
+	drainSpawnEvents()
+
+	slog.Error("Host error", slog.Any("err", err))
+	conlog.Printf("Host_Error: %v\n", err)
+
+	if svTODO.Active() {
+		if serr := hostShutdownServer(); serr != nil {
+			slog.Error("Server shutdown failed during host error", slog.Any("err", serr))
+		}
+	}
+
+	if derr := cls.Disconnect(); derr != nil {
+		slog.Error("Disconnect failed during host error", slog.Any("err", derr))
+	}
+	cls.demoNum = -1
+
+	// for errors during intermissions
+	// (changelevel with no map found, etc.)
+	cl.intermission = 0
 }
 
 var (
@@ -240,7 +278,7 @@ var (
 )
 
 // Runs all active servers
-func executeFrame() {
+func executeFrame() error {
 	// keep the random time dependent
 	svTODO.NewSeed(uint32(time.Now().UnixNano()))
 
@@ -252,11 +290,11 @@ func executeFrame() {
 	}
 	// decide the simulation time
 	if !host.UpdateTime(timeUp) {
-		return // don't run too fast, or packets will flood out
+		return nil // don't run too fast, or packets will flood out
 	}
 	if !svTODO.UpdateTime(timeUp) {
 		// keep the server time in sync
-		return
+		return nil
 	}
 
 	// get new key events
@@ -268,13 +306,13 @@ func executeFrame() {
 
 	// process console commands
 	if err := cmdBuf.Execute(); err != nil {
-		HostError(err)
+		return err
 	}
 
 	// if running the server locally, make intentions now
 	if svTODO.Active() {
 		if err := CL_SendCmd(); err != nil {
-			HostError(err)
+			return err
 		}
 	}
 
@@ -286,9 +324,11 @@ func executeFrame() {
 	}
 
 	if err := svTODO.ServerFrame(); err != nil {
-		HostError(err)
+		return err
 	}
-	completePendingLocalConnect()
+	if err := completePendingLocalConnect(); err != nil {
+		return err
+	}
 
 	// client operations
 
@@ -296,16 +336,16 @@ func executeFrame() {
 	// the incoming messages have been read
 	if !svTODO.Active() {
 		if err := CL_SendCmd(); err != nil {
-			HostError(err)
+			return err
 		}
 	}
 
 	// fetch results from server
 	if cls.state == ca_connected {
 		if s, err := cl.ReadFromServer(); err != nil {
-			HostError(err)
+			return err
 		} else if s == serverDisconnected {
-			return
+			return nil
 		}
 	}
 
@@ -350,6 +390,7 @@ func executeFrame() {
 
 	// this is for demo syncing
 	host.FrameIncrease()
+	return nil
 }
 
 func drainSpawnEvents() {
@@ -360,7 +401,7 @@ func drainSpawnEvents() {
 	}
 }
 
-func completePendingLocalConnect() {
+func completePendingLocalConnect() error {
 	var latest server.SpawnEvent
 	gotEvent := false
 	for {
@@ -372,22 +413,23 @@ func completePendingLocalConnect() {
 		gotEvent = true
 	}
 	if !gotEvent || !pendingLocalConnect {
-		return
+		return nil
 	}
 	pendingLocalConnect = false
 	if !latest.OK {
 		screen.EndLoadingPlaque()
 		if cls.state == ca_disconnected && ServerActive() {
 			if err := hostShutdownServer(); err != nil {
-				HostError(err)
+				return err
 			}
 		}
-		return
+		return nil
 	}
 	if err := clEstablishConnection(net.LocalAddress); err != nil {
-		HostError(err)
+		return err
 	}
 	clientReconnect()
+	return nil
 }
 
 // Writes key bindings and archived cvars to config.cfg
