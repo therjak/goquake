@@ -506,16 +506,18 @@ func (c *ClientStatic) disconnectClient() error {
 
 		slog.Debug("Sending clc_disconnect")
 
-		cls.outProto.SetCmds(append(cls.outProto.GetCmds()[:0], protos.Cmd_builder{
-			Disconnect: new(true),
-		}.Build()))
-		b, err := clc.ToBytes(cls.outProto, cl.protocol, cl.protocolFlags)
-		if err != nil {
-			sendErr = err
-		} else if c.connection != nil {
-			c.connection.SendUnreliableMessage(b)
+		if cls.outProto != nil {
+			cls.outProto.SetCmds(append(cls.outProto.GetCmds()[:0], protos.Cmd_builder{
+				Disconnect: new(true),
+			}.Build()))
+			b, err := clc.ToBytes(cls.outProto, cl.protocol, cl.protocolFlags)
+			if err != nil {
+				sendErr = err
+			} else if c.connection != nil {
+				c.connection.SendUnreliableMessage(b)
+			}
+			cls.outProto.Reset()
 		}
-		cls.outProto.Reset()
 		if cls.connection != nil {
 			cls.connection.Close()
 		}

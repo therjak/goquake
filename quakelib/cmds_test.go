@@ -342,3 +342,90 @@ func TestLoadMissingFileDoesNotDisconnect(t *testing.T) {
 		t.Errorf("expected read error in conlog, got:\n%s", string(buf.Dump()))
 	}
 }
+
+func TestHandleFrameErrorResetsStateAndLogs(t *testing.T) {
+	origServer := svTODO
+	svTODO = server.NewServer()
+	origState := cls.state
+	origConn := cls.connection
+	origDemoNum := cls.demoNum
+	origSignon := cls.signon
+	origIntermission := cl.intermission
+	origDisabled := screen.disabled
+	t.Cleanup(func() {
+		pendingLocalConnect = false
+		svTODO = origServer
+		cls.state = origState
+		cls.connection = origConn
+		cls.demoNum = origDemoNum
+		cls.signon = origSignon
+		cl.intermission = origIntermission
+		screen.disabled = origDisabled
+	})
+
+	buf := conlog.NewBuffer(32)
+	origLog := conlog.Default()
+	conlog.SetDefault(buf)
+	t.Cleanup(func() { conlog.SetDefault(origLog) })
+
+	cls.state = ca_connected
+	cls.connection = nil
+	cls.demoNum = 2
+	cls.signon = 4
+	cl.intermission = 1
+	pendingLocalConnect = true
+	screen.disabled = true
+
+	handleFrameError(errors.New("simulated failure"))
+
+	if cls.state != ca_disconnected {
+		t.Errorf("cls.state = %v, want ca_disconnected", cls.state)
+	}
+	if cls.demoNum != -1 {
+		t.Errorf("cls.demoNum = %d, want -1", cls.demoNum)
+	}
+	if cls.signon != 0 {
+		t.Errorf("cls.signon = %d, want 0", cls.signon)
+	}
+	if cl.intermission != 0 {
+		t.Errorf("cl.intermission = %d, want 0", cl.intermission)
+	}
+	if pendingLocalConnect {
+		t.Errorf("pendingLocalConnect = true, want false")
+	}
+	if screen.disabled {
+		t.Errorf("screen.disabled = true, want false")
+	}
+	if !strings.Contains(string(buf.Dump()), "Host_Error: simulated failure") {
+		t.Errorf("expected frame error in conlog, got:\n%s", string(buf.Dump()))
+	}
+}
+
+func TestNextDemoEmptyDemosResetsDemoNum(t *testing.T) {
+	origDemoNum := cls.demoNum
+	origDemos := cls.demos
+	origState := cls.state
+	t.Cleanup(func() {
+		cls.demoNum = origDemoNum
+		cls.demos = origDemos
+		cls.state = origState
+	})
+
+	buf := conlog.NewBuffer(32)
+	origLog := conlog.Default()
+	conlog.SetDefault(buf)
+	t.Cleanup(func() { conlog.SetDefault(origLog) })
+
+	cls.state = ca_disconnected
+	cls.demoNum = 0
+	cls.demos = nil
+
+	nextDemo()
+
+	if cls.demoNum != -1 {
+		t.Errorf("cls.demoNum = %d, want -1", cls.demoNum)
+	}
+	if !strings.Contains(string(buf.Dump()), "No demos listed with startdemos") {
+		t.Errorf("expected empty demo message in conlog, got:\n%s", string(buf.Dump()))
+	}
+}
