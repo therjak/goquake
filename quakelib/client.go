@@ -5,6 +5,7 @@ package quakelib
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -497,6 +498,7 @@ func (c *ClientStatic) disconnectClient() error {
 	// stop sounds (especially looping!)
 	snd.StopAll()
 
+	var sendErr error
 	if c.demoPlayback {
 		c.stopPlayback()
 	} else if c.state == ca_connected {
@@ -509,11 +511,14 @@ func (c *ClientStatic) disconnectClient() error {
 		}.Build()))
 		b, err := clc.ToBytes(cls.outProto, cl.protocol, cl.protocolFlags)
 		if err != nil {
-			return err
+			sendErr = err
+		} else if c.connection != nil {
+			c.connection.SendUnreliableMessage(b)
 		}
-		c.connection.SendUnreliableMessage(b)
 		cls.outProto.Reset()
-		cls.connection.Close()
+		if cls.connection != nil {
+			cls.connection.Close()
+		}
 
 		c.state = ca_disconnected
 	}
@@ -523,23 +528,21 @@ func (c *ClientStatic) disconnectClient() error {
 	c.demoPaused = false
 	c.signon = 0
 	cl.intermission = 0
-	return nil
+	return sendErr
 }
 
-// Sends a disconnect message to the server
-// This is also called on Host_Error, so it shouldn't cause any errors
+// Sends a disconnect message to the server.
+// This is also called during frame error recovery, so it tears down local state even on send errors.
 func (c *ClientStatic) Disconnect() error {
 	wasConnected := c.state == ca_connected && !c.demoPlayback
-	if err := c.disconnectClient(); err != nil {
-		return err
-	}
+	err := c.disconnectClient()
 	// if running a local server, shut it down
 	if wasConnected && ServerActive() {
-		if err := hostShutdownServer(); err != nil {
-			return err
+		if serr := hostShutdownServer(); serr != nil {
+			err = errors.Join(err, serr)
 		}
 	}
-	return nil
+	return err
 }
 
 func clientDisconnect() error {
