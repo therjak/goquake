@@ -345,7 +345,7 @@ func (d *qBrushDrawer) drawTextureChains(mv *glh.Matrix, model *bsp.Model, e *En
 				continue
 			}
 			if !bound {
-				ani := textureAnimation(t, frame)
+				ani := textureAnimation(t, frame, cl.time)
 				textureManager.BindUnit(ani.Texture, gl.TEXTURE0)
 				if cvars.GlFullBrights.Bool() && ani.Fullbright != nil {
 					textureManager.BindUnit(ani.Fullbright, gl.TEXTURE2)
@@ -401,15 +401,23 @@ func (d *qBrushDrawer) drawTextureChains(mv *glh.Matrix, model *bsp.Model, e *En
 	textureManager.SelectTextureUnit(gl.TEXTURE0)
 }
 
-func textureAnimation(t *bsp.Texture, frame int) *bsp.Texture {
-	// TODO: load alternative bsp textures
-	//   see gl_model.c: ~606 'sequence the animation'
-	//
-	// R_TextureAnimation
-	// TODO: alternate_anims
-	// TODO: base anims
-	// relative = cl.time*10 % anim_total
-	// return anims[relative]
+func textureAnimation(t *bsp.Texture, frame int, clTime float64) *bsp.Texture {
+	if frame != 0 && t.AlternateAnims != nil {
+		t = t.AlternateAnims
+	}
+	if t.AnimTotal == 0 {
+		return t
+	}
+	relative := int(clTime*10) % t.AnimTotal
+	if relative < 0 {
+		relative = 0
+	}
+	for count := 0; t.AnimMin > relative || t.AnimMax <= relative; count++ {
+		if t.AnimNext == nil || count >= 100 {
+			return t
+		}
+		t = t.AnimNext
+	}
 	return t
 }
 
