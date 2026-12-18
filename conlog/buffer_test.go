@@ -271,9 +271,7 @@ func TestBufferConcurrentAccess(t *testing.T) {
 
 	// Concurrent readers and control ops
 	for range 2 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for i := range 200 {
 				_ = b.Len()
 				_ = b.Tail(0, 20)
@@ -287,7 +285,7 @@ func TestBufferConcurrentAccess(t *testing.T) {
 					b.Clear()
 				}
 			}
-		}()
+		})
 	}
 
 	wg.Wait()

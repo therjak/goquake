@@ -98,9 +98,7 @@ func TestClientServerCvarsConcurrent(t *testing.T) {
 
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for {
 			select {
 			case <-stop:
@@ -112,10 +110,10 @@ func TestClientServerCvarsConcurrent(t *testing.T) {
 				}
 			}
 		}
-	}()
+	})
 
 	var buf bytes.Buffer
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		// Client hot-path reads & writes
 		_ = cvars.Fov.Value()
 		_ = cvars.RDrawEntities.Bool()

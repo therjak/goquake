@@ -89,9 +89,7 @@ func TestPackageLevelConcurrentAccess(t *testing.T) {
 		}(w)
 	}
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for i := range 100 {
 			if i%2 == 0 {
 				SetDefault(NewBuffer(32))
@@ -101,7 +99,7 @@ func TestPackageLevelConcurrentAccess(t *testing.T) {
 				SetMirror(nil)
 			}
 		}
-	}()
+	})
 
 	wg.Wait()
 }

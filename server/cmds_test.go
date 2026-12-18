@@ -196,10 +196,10 @@ func TestServerEnqueueCommandConcurrent(t *testing.T) {
 
 	var wg sync.WaitGroup
 	wg.Add(workers)
-	for i := 0; i < workers; i++ {
+	for range workers {
 		go func() {
 			defer wg.Done()
-			for j := 0; j < perWorker; j++ {
+			for range perWorker {
 				s.EnqueueCommand("inc test_sv_concurrent 1")
 			}
 		}()
@@ -415,7 +415,7 @@ func TestServerSpawnEvents(t *testing.T) {
 	}
 
 	// Overflowing the buffer must never block and should keep the latest events.
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		s.notifySpawn(i%2 == 0)
 	}
 	var last SpawnEvent

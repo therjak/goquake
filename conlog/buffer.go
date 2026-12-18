@@ -4,6 +4,7 @@ package conlog
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -184,7 +185,7 @@ func (b *Buffer) Version() uint64 {
 func (b *Buffer) ClearNotify() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	for i := len(b.lines) - 1; i >= 0; i-- {
+	for i := range slices.Backward(b.lines) {
 		l := b.at(i)
 		if l.time.IsZero() {
 			break
@@ -260,7 +261,7 @@ func (b *Buffer) NotifyLines(maxLines int, maxAge time.Duration) []string {
 	n := len(b.lines)
 	limit := min(n, maxLines)
 	matched := 0
-	for i := 0; i < limit; i++ {
+	for i := range limit {
 		t := b.at(n - 1 - i).time
 		if t.IsZero() || now.Sub(t) >= maxAge {
 			break
