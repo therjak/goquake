@@ -1365,7 +1365,9 @@ func (s *Server) shutdownActive() error {
 					c.msg.ClearMessage()
 				} else {
 					if err := c.GetMessage(); err != nil {
-						return err
+						slog.Error("GetMessage failed during server shutdown", slog.Any("err", err))
+						c.msg.ClearMessage()
+						continue
 					}
 					count++
 				}
@@ -1382,7 +1384,7 @@ func (s *Server) shutdownActive() error {
 	for _, c := range sv_clients {
 		if c.active {
 			if err := s.Drop(c, false); err != nil {
-				return nil
+				slog.Error("Drop failed during server shutdown", slog.Any("err", err))
 			}
 		}
 	}
