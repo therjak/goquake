@@ -3,6 +3,7 @@ package quakelib
 
 import (
 	"fmt"
+	"log/slog"
 	"time"
 
 	"goquake/cbuf"
@@ -14,7 +15,7 @@ import (
 
 func nextDemo() {
 	if err := CL_NextDemo(); err != nil {
-		HostError(err)
+		slog.Error("CL_NextDemo failed", slog.Any("err", err))
 	}
 }
 

@@ -3,7 +3,7 @@ package quakelib
 
 import (
 	"fmt"
-	"log"
+	"log/slog"
 
 	"goquake/cbuf"
 	cmdl "goquake/commandline"
@@ -35,7 +35,10 @@ func init() {
 	addCommand("connect", hostConnect)
 	addCommand("map", hostMap)
 	addCommand("mapname", hostMapName)
-	addCommand("quit", func(a cbuf.Arguments) error { return hostQuit() })
+	addCommand("quit", func(a cbuf.Arguments) error {
+		hostQuit()
+		return nil
+	})
 	addCommand("restart", hostRestart)
 	addCommand("version", hostVersion)
 	addCommand("stopdemo", hostStopDemo)
@@ -83,24 +86,23 @@ func hostDemos(a cbuf.Arguments) error {
 	return nil
 }
 
-func hostQuit() error {
+func hostQuit() {
 	if keyDestination != keys.Console && !cmdl.Dedicated() {
 		enterQuitMenu()
-		return nil
+		return
 	}
 	if err := svTODO.FlushCommands(); err != nil {
-		log.Print(err.Error())
+		slog.Error("FlushCommands failed during quit", slog.Any("err", err))
 	}
 	if err := cls.Disconnect(); err != nil {
-		return err
+		slog.Error("Disconnect failed during quit", slog.Any("err", err))
 	}
 
 	if err := hostShutdownServer(); err != nil {
-		return err
+		slog.Error("Server shutdown failed during quit", slog.Any("err", err))
 	}
 
 	Sys_Quit()
-	return nil
 }
 
 func hostVersion(a cbuf.Arguments) error {
