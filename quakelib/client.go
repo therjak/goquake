@@ -584,7 +584,8 @@ func clEstablishConnection(host string) error {
 		// TODO: this is bad, looks like orig just quits this call without returning
 		// and waits for the next sdl input.
 		cls.connection = nil
-		return fmt.Errorf("CLS_Connect: connect failed\n")
+		slog.Error("CL_EstablishConnection failed", slog.String("host", host), slog.Any("err", err))
+		return fmt.Errorf("CLS_Connect: connect failed: %w\n", err)
 	}
 	cls.connection = c
 	slog.Debug("CL_EstablishConnectionconnected", slog.String("Host", host))
