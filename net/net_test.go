@@ -4,8 +4,11 @@ package net
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
+	"errors"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -861,4 +864,179 @@ func TestConcurrentListenAndStopListen(t *testing.T) {
 	if Listening() {
 		t.Fatal("Listening() = true after final StopListen()")
 	}
+}
+
+func TestSplitHostPort(t *testing.T) {
+	tests := []struct {
+		in          string
+		defaultPort int
+		wantHost    string
+		wantPort    int
+		wantErr     bool
+	}{
+		{in: "127.0.0.1", defaultPort: 26000, wantHost: "127.0.0.1", wantPort: 26000},
+		{in: "127.0.0.1:26001", defaultPort: 26000, wantHost: "127.0.0.1", wantPort: 26001},
+		{in: "::1", defaultPort: 26000, wantHost: "::1", wantPort: 26000},
+		{in: "[::1]", defaultPort: 26000, wantHost: "::1", wantPort: 26000},
+		{in: "[::1]:26001", defaultPort: 26000, wantHost: "::1", wantPort: 26001},
+		{in: "localhost", defaultPort: 26000, wantHost: "localhost", wantPort: 26000},
+		{in: "localhost:26002", defaultPort: 26000, wantHost: "localhost", wantPort: 26002},
+		{in: "localhost:notaport", defaultPort: 26000, wantErr: true},
+		{in: "localhost:70000", defaultPort: 26000, wantErr: true},
+	}
+
+	for _, tc := range tests {
+		h, p, err := splitHostPort(tc.in, tc.defaultPort)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("splitHostPort(%q, %d) = (%q, %d, nil), want error", tc.in, tc.defaultPort, h, p)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("splitHostPort(%q, %d) unexpected error: %v", tc.in, tc.defaultPort, err)
+			continue
+		}
+		if h != tc.wantHost || p != tc.wantPort {
+			t.Errorf("splitHostPort(%q, %d) = (%q, %d), want (%q, %d)", tc.in, tc.defaultPort, h, p, tc.wantHost, tc.wantPort)
+		}
+	}
+}
+
+func TestResolveUDPAddrsOrdersIPv4First(t *testing.T) {
+	origLookup := lookupIPAddr
+	defer func() { lookupIPAddr = origLookup }()
+
+	lookupIPAddr = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		return []net.IPAddr{
+			{IP: net.ParseIP("::1")},
+			{IP: net.ParseIP("127.0.0.1")},
+			{IP: net.ParseIP("::1")},
+			{IP: net.ParseIP("127.0.0.2")},
+		}, nil
+	}
+
+	addrs, err := resolveUDPAddrs("dualstack.example", 26000)
+	if err != nil {
+		t.Fatalf("resolveUDPAddrs failed: %v", err)
+	}
+	if len(addrs) != 3 {
+		t.Fatalf("got %d addrs, want 3: %v", len(addrs), addrs)
+	}
+	want := []string{"127.0.0.1:26000", "127.0.0.2:26000", "[::1]:26000"}
+	for i, w := range want {
+		if got := addrs[i].String(); got != w {
+			t.Errorf("addrs[%d] = %q, want %q", i, got, w)
+		}
+	}
+}
+
+func startMockHandshakeServer(t *testing.T, network, addr string, reply func(serverPort int) []byte) (*net.UDPConn, int) {
+	t.Helper()
+	udpAddr, err := net.ResolveUDPAddr(network, addr)
+	if err != nil {
+		t.Fatalf("ResolveUDPAddr(%q, %q): %v", network, addr, err)
+	}
+	conn, err := net.ListenUDP(network, udpAddr)
+	if err != nil {
+		t.Skipf("ListenUDP(%q, %q) unavailable: %v", network, addr, err)
+	}
+	port := conn.LocalAddr().(*net.UDPAddr).Port
+	go func() {
+		buf := make([]byte, maxMessage)
+		n, raddr, err := conn.ReadFromUDP(buf)
+		if err != nil || n == 0 {
+			return
+		}
+		if payload := reply(port); payload != nil {
+			_, _ = conn.WriteToUDP(payload, raddr)
+		}
+	}()
+	return conn, port
+}
+
+func makeAcceptReply(port int) []byte {
+	out := bytes.NewBuffer([]byte{0x80, 0x00, 0x00, 0x09, CCREP_ACCEPT})
+	binary.Write(out, binary.LittleEndian, uint32(port))
+	return out.Bytes()
+}
+
+func TestHandShakeFallbackIPv4AndIPv6(t *testing.T) {
+	origLookup := lookupIPAddr
+	origTimeout := handshakeTimeout
+	defer func() {
+		lookupIPAddr = origLookup
+		handshakeTimeout = origTimeout
+	}()
+	handshakeTimeout = 150 * time.Millisecond
+
+	t.Run("ipv4_server_when_lookup_returns_ipv6_first", func(t *testing.T) {
+		srv, port := startMockHandshakeServer(t, "udp4", "127.0.0.1:0", func(p int) []byte {
+			return makeAcceptReply(p + 1)
+		})
+		defer srv.Close()
+
+		lookupIPAddr = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+			return []net.IPAddr{
+				{IP: net.ParseIP("::1")},
+				{IP: net.ParseIP("127.0.0.1")},
+			}, nil
+		}
+
+		_, raddr, err := handShake("mockhost", port)
+		if err != nil {
+			t.Fatalf("handShake failed: %v", err)
+		}
+		if raddr.IP.To4() == nil || raddr.Port != port+1 {
+			t.Fatalf("unexpected raddr: %v, want 127.0.0.1:%d", raddr, port+1)
+		}
+	})
+
+	t.Run("fallback_to_ipv6_when_ipv4_fails", func(t *testing.T) {
+		srv, port := startMockHandshakeServer(t, "udp6", "[::1]:0", func(p int) []byte {
+			return makeAcceptReply(p + 2)
+		})
+		defer srv.Close()
+
+		lookupIPAddr = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+			return []net.IPAddr{
+				{IP: net.ParseIP("127.0.0.1")},
+				{IP: net.ParseIP("::1")},
+			}, nil
+		}
+
+		_, raddr, err := handShake("mockhost", port)
+		if err != nil {
+			t.Fatalf("handShake failed: %v", err)
+		}
+		if raddr.IP.To4() != nil || !raddr.IP.Equal(net.ParseIP("::1")) || raddr.Port != port+2 {
+			t.Fatalf("unexpected raddr: %v, want [::1]:%d", raddr, port+2)
+		}
+	})
+
+	t.Run("short_reject_stops_immediately", func(t *testing.T) {
+		// 4-byte header + 1-byte CCREP_REJECT + "no\x00" = 8 bytes (< 9).
+		srv, port := startMockHandshakeServer(t, "udp4", "127.0.0.1:0", func(int) []byte {
+			return []byte{0x80, 0x00, 0x00, 0x08, CCREP_REJECT, 'n', 'o', 0x00}
+		})
+		defer srv.Close()
+
+		_, _, err := handShake("127.0.0.1", port)
+		var rej *rejectError
+		if !errors.As(err, &rej) || rej.reason != "no" {
+			t.Fatalf("handShake err = %v, want rejectError(\"no\")", err)
+		}
+	})
+
+	t.Run("timeout_returns_error", func(t *testing.T) {
+		srv, port := startMockHandshakeServer(t, "udp4", "127.0.0.1:0", func(int) []byte {
+			return nil // silent drop
+		})
+		defer srv.Close()
+
+		_, _, err := handShake("127.0.0.1", port)
+		if err == nil || !strings.Contains(err.Error(), "timeout") {
+			t.Fatalf("handShake err = %v, want timeout error", err)
+		}
+	})
 }
