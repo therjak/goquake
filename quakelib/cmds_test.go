@@ -275,7 +275,7 @@ func TestSvProtocolForwardedToServer(t *testing.T) {
 	}
 }
 
-func TestHostErrorDrainsSpawnEvents(t *testing.T) {
+func TestHandleFrameErrorDrainsSpawnEvents(t *testing.T) {
 	origServer := svTODO
 	svTODO = server.NewServer()
 	t.Cleanup(func() {
@@ -295,21 +295,14 @@ func TestHostErrorDrainsSpawnEvents(t *testing.T) {
 		t.Fatalf("FlushCommands() err = %v", err)
 	}
 
-	// Simulate HostError unwinding executeFrame before completePendingLocalConnect runs.
-	func() {
-		defer func() {
-			if r := recover(); r == nil {
-				t.Errorf("expected HostError to panic")
-			}
-		}()
-		HostError(errors.New("simulated spawn error"))
-	}()
+	// Simulate a frame error before completePendingLocalConnect runs.
+	handleFrameError(errors.New("simulated spawn error"))
 
 	if pendingLocalConnect {
-		t.Errorf("pendingLocalConnect = true after HostError, want false")
+		t.Errorf("pendingLocalConnect = true after handleFrameError, want false")
 	}
 	if ev, ok := svTODO.PollSpawnEvent(); ok {
-		t.Errorf("PollSpawnEvent() = (%+v, true) after HostError, want empty", ev)
+		t.Errorf("PollSpawnEvent() = (%+v, true) after handleFrameError, want empty", ev)
 	}
 }
 
