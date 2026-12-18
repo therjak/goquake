@@ -850,11 +850,14 @@ func index(c byte) (idx int, alt bool, err error) {
 }
 
 func handleAnimations(tx []*Texture) error {
+	const animCycle = 2
 	type ani struct {
 		// we know textures have the index as the first char behind the '+'
 		// and we deal with 0-9 and A-J, so there can only be 10
-		na [10]*Texture // 0-9
-		aa [10]*Texture // A-J
+		na        [10]*Texture // 0-9
+		aa        [10]*Texture // A-J
+		maxNormal int
+		maxAlt    int
 	}
 	tm := map[string]ani{}
 	for _, t := range tx {
@@ -872,17 +875,50 @@ func handleAnimations(tx []*Texture) error {
 		a := tm[base]
 		if alt {
 			a.aa[idx] = t
+			if idx+1 > a.maxAlt {
+				a.maxAlt = idx + 1
+			}
 		} else {
 			a.na[idx] = t
+			if idx+1 > a.maxNormal {
+				a.maxNormal = idx + 1
+			}
 		}
 		tm[base] = a
 	}
 
-	// AnimTotal
-	// AnimMin
-	// AnimMax
-	// AnimNext
-	// AlternateAnims
+	for base, a := range tm {
+		for j := range a.maxNormal {
+			if a.na[j] == nil {
+				return fmt.Errorf("missing frame %d of %s", j, base)
+			}
+		}
+		for j := range a.maxAlt {
+			if a.aa[j] == nil {
+				return fmt.Errorf("missing alternate frame %d of %s", j, base)
+			}
+		}
+		for j := range a.maxNormal {
+			t := a.na[j]
+			t.AnimTotal = a.maxNormal * animCycle
+			t.AnimMin = j * animCycle
+			t.AnimMax = (j + 1) * animCycle
+			t.AnimNext = a.na[(j+1)%a.maxNormal]
+			if a.maxAlt > 0 {
+				t.AlternateAnims = a.aa[0]
+			}
+		}
+		for j := range a.maxAlt {
+			t := a.aa[j]
+			t.AnimTotal = a.maxAlt * animCycle
+			t.AnimMin = j * animCycle
+			t.AnimMax = (j + 1) * animCycle
+			t.AnimNext = a.aa[(j+1)%a.maxAlt]
+			if a.maxNormal > 0 {
+				t.AlternateAnims = a.na[0]
+			}
+		}
+	}
 	return nil
 }
 
