@@ -408,10 +408,7 @@ func textureAnimation(t *bsp.Texture, frame int, clTime float64) *bsp.Texture {
 	if t.AnimTotal == 0 {
 		return t
 	}
-	relative := int(clTime*10) % t.AnimTotal
-	if relative < 0 {
-		relative = 0
-	}
+	relative := max(int(clTime*10)%t.AnimTotal, 0)
 	for count := 0; t.AnimMin > relative || t.AnimMax <= relative; count++ {
 		if t.AnimNext == nil || count >= 100 {
 			return t

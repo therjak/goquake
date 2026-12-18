@@ -321,8 +321,7 @@ func handShake(host string, port int) (*net.UDPAddr, *net.UDPAddr, error) {
 		if err == nil {
 			return laddr, raddr, nil
 		}
-		var rej *rejectError
-		if errors.As(err, &rej) {
+		if _, ok := errors.AsType[*rejectError](err); ok {
 			return nil, nil, err
 		}
 		errs = append(errs, fmt.Errorf("%s: %w", radd.String(), err))
