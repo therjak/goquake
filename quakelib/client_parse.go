@@ -121,10 +121,12 @@ func (c *Client) ParseServerMessage(pb *protos.ServerMessage) (serverState, erro
 			color := scmd.GetUpdateColors().GetNewColor()
 			c.scores[player].topColor = int((color & 0xf0) >> 4)
 			c.scores[player].bottomColor = int(color & 0x0f)
-			e := c.Entities(player + 1)
-			// Ensure the entity knows its player-slot colormap index so that
-			// we can look up the right score entry.
-			e.ColorMap = player + 1
+			if player+1 < len(c.entities) {
+				e := c.Entities(player + 1)
+				// Ensure the entity knows its player-slot colormap index so that
+				// we can look up the right score entry.
+				e.ColorMap = player + 1
+			}
 		case protos.SCmd_Particle_case:
 			org := scmd.GetParticle().GetOrigin()
 			dir := scmd.GetParticle().GetDirection()
@@ -261,6 +263,9 @@ func (c *Client) ParseServerInfo(si *protos.ServerInfo) error {
 	}
 	c.maxClients = int(si.GetMaxClients())
 	c.scores = make([]score, cl.maxClients)
+	if _, err := c.GetOrCreateEntity(c.maxClients); err != nil {
+		return err
+	}
 	c.gameType = int(si.GetGameType())
 	c.levelName = si.GetLevelName()
 
