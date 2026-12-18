@@ -7,7 +7,5 @@ import (
 
 func enterQuitMenu() {
 	keyDestination = keys.Console
-	if err := hostQuit(); err != nil {
-		HostError(err)
-	}
+	hostQuit()
 }

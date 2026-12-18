@@ -10,6 +10,7 @@ import (
 	"goquake/cvars"
 	kc "goquake/keycode"
 	"log"
+	"log/slog"
 	"time"
 
 	"github.com/veandco/go-sdl2/sdl"
@@ -424,7 +425,7 @@ func sendKeyEvents() {
 			handleMouseMotionEvent(t)
 		case *sdl.QuitEvent:
 			if err := cls.Disconnect(); err != nil {
-				HostError(err)
+				slog.Error("Disconnect failed during quit", slog.Any("err", err))
 			}
 			Sys_Quit()
 		default:
