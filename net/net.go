@@ -4,11 +4,14 @@ package net
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -125,15 +128,93 @@ func Connect(host string) (*Connection, error) {
 	return localConnect()
 }
 
-func udpConnect(host string, port int) (*Connection, error) {
-	addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
-	laddr, raddr, err := handShake(addr)
-	if err != nil {
-		return nil, fmt.Errorf("Handshake failed: %v", err)
+var (
+	handshakeTimeout = 2 * time.Second
+	lookupIPAddr     = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		return net.DefaultResolver.LookupIPAddr(ctx, host)
 	}
-	c, err := net.DialUDP("udp", laddr, raddr)
+)
+
+type rejectError struct {
+	reason string
+}
+
+func (e *rejectError) Error() string {
+	return fmt.Sprintf("Connection request rejected: %s", e.reason)
+}
+
+func udpNetwork(ip net.IP) string {
+	if ip.To4() != nil {
+		return "udp4"
+	}
+	return "udp6"
+}
+
+func splitHostPort(host string, defaultPort int) (string, int, error) {
+	if h, p, err := net.SplitHostPort(host); err == nil {
+		port, err := strconv.Atoi(p)
+		if err != nil || port < 1 || port > 65535 {
+			return "", 0, fmt.Errorf("invalid port %q in address %q", p, host)
+		}
+		return h, port, nil
+	}
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		return host[1 : len(host)-1], defaultPort, nil
+	}
+	return host, defaultPort, nil
+}
+
+func resolveUDPAddrs(host string, port int) ([]*net.UDPAddr, error) {
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return []*net.UDPAddr{{
+			IP:   net.IP(addr.AsSlice()),
+			Port: port,
+			Zone: addr.Zone(),
+		}}, nil
+	}
+
+	ips, err := lookupIPAddr(context.Background(), host)
 	if err != nil {
-		return nil, fmt.Errorf("Could not connect to host %v: %v", host, err)
+		return nil, fmt.Errorf("Could not resolve address %v: %w", host, err)
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("Could not resolve address %v: no IP addresses found", host)
+	}
+
+	var ipv4s, ipv6s []*net.UDPAddr
+	seen := make(map[string]struct{}, len(ips))
+	for _, ip := range ips {
+		key := ip.String()
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		u := &net.UDPAddr{
+			IP:   ip.IP,
+			Port: port,
+			Zone: ip.Zone,
+		}
+		if ip.IP.To4() != nil {
+			ipv4s = append(ipv4s, u)
+		} else {
+			ipv6s = append(ipv6s, u)
+		}
+	}
+	return append(ipv4s, ipv6s...), nil
+}
+
+func udpConnect(host string, port int) (*Connection, error) {
+	h, p, err := splitHostPort(host, port)
+	if err != nil {
+		return nil, fmt.Errorf("Handshake failed: %w", err)
+	}
+	laddr, raddr, err := handShake(h, p)
+	if err != nil {
+		return nil, fmt.Errorf("Handshake failed: %w", err)
+	}
+	c, err := net.DialUDP(udpNetwork(raddr.IP), laddr, raddr)
+	if err != nil {
+		return nil, fmt.Errorf("Could not connect to host %v: %w", host, err)
 	}
 
 	return newUDPConnection(c), nil
@@ -228,16 +309,37 @@ const (
 	connectRequest = "\x80\x00\x00\x0c\x01QUAKE\x00\x03"
 )
 
-func handShake(host string) (*net.UDPAddr, *net.UDPAddr, error) {
-	radd, err := net.ResolveUDPAddr("udp", host)
+func handShake(host string, port int) (*net.UDPAddr, *net.UDPAddr, error) {
+	addrs, err := resolveUDPAddrs(host, port)
 	if err != nil {
-		return nil, nil, fmt.Errorf("Could not resolve address %v: %v", host, err)
+		return nil, nil, err
 	}
-	c, err := net.DialUDP("udp", nil, radd)
+
+	var errs []error
+	for _, radd := range addrs {
+		laddr, raddr, err := handShakeAddr(radd)
+		if err == nil {
+			return laddr, raddr, nil
+		}
+		var rej *rejectError
+		if errors.As(err, &rej) {
+			return nil, nil, err
+		}
+		errs = append(errs, fmt.Errorf("%s: %w", radd.String(), err))
+	}
+	return nil, nil, errors.Join(errs...)
+}
+
+func handShakeAddr(radd *net.UDPAddr) (*net.UDPAddr, *net.UDPAddr, error) {
+	c, err := net.DialUDP(udpNetwork(radd.IP), nil, radd)
 	if err != nil {
-		return nil, nil, fmt.Errorf("Could not connect to host %v: %v", host, err)
+		return nil, nil, fmt.Errorf("Could not connect to host %v: %w", radd, err)
 	}
 	defer c.Close()
+
+	if err := c.SetReadDeadline(time.Now().Add(handshakeTimeout)); err != nil {
+		return nil, nil, err
+	}
 
 	i, err := c.Write([]byte(connectRequest))
 	if err != nil {
@@ -252,8 +354,8 @@ func handShake(host string) (*net.UDPAddr, *net.UDPAddr, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if i < 9 {
-		return nil, nil, fmt.Errorf("Return to small: %v", i)
+	if i < 5 {
+		return nil, nil, fmt.Errorf("Return too small: %v", i)
 	}
 	msg := *bytes.NewBuffer(b[:i])
 	var control uint32
@@ -268,10 +370,13 @@ func handShake(host string) (*net.UDPAddr, *net.UDPAddr, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		return nil, nil, fmt.Errorf("Connection request rejected: %s", s)
+		return nil, nil, &rejectError{reason: strings.TrimSuffix(s, "\x00")}
 	}
 	if ack != CCREP_ACCEPT {
 		return nil, nil, fmt.Errorf("Bad Response")
+	}
+	if msg.Len() < 4 {
+		return nil, nil, fmt.Errorf("Return too small: %v", i)
 	}
 
 	var sockAddr uint32
