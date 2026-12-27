@@ -20,6 +20,7 @@ const (
 	desiredSampleRate = 11025
 	desiredBitdepth   = 16
 	desiredChannelNum = 2
+	resampleQuality   = 3
 )
 
 var (
@@ -77,7 +78,6 @@ func (s *SndSys) startSound(start Start) {
 		distanceMultiplier: start.attenuation / clipDistance,
 		sound:              ns,
 	}
-	// TODO: we need to check the samplerate of the sound to match the speaker
 
 	ps.spatialize(s.listener.ID, s.listener.Origin, s.listener.Right) // update panning
 	s.activeSounds.add(ps)
@@ -87,37 +87,57 @@ func (s *SndSys) startSound(start Start) {
 func newSoundStreamer(pres *pcmSound, forceLoop bool) (beep.Streamer, error) {
 	nss := newSound(pres)
 	totalLen := nss.Len()
-	hasLoop := pres.loopStart != math.MaxUint32
-	if totalLen <= 0 || (!hasLoop && !forceLoop) {
+	if totalLen <= 0 {
 		return nss, nil
 	}
 
-	var begin, end int
-	if hasLoop {
-		begin = int(pres.loopStart)
-		if pres.loopSamples > 0 {
-			end64 := uint64(pres.loopStart) + uint64(pres.loopSamples)
-			if end64 > uint64(totalLen) {
-				end = totalLen
+	var streamer beep.Streamer = nss
+	hasLoop := pres.loopStart != math.MaxUint32
+	if hasLoop || forceLoop {
+		var begin, end int
+		shouldLoop := true
+		if hasLoop {
+			begin = int(pres.loopStart)
+			if pres.loopSamples > 0 {
+				end64 := uint64(pres.loopStart) + uint64(pres.loopSamples)
+				if end64 > uint64(totalLen) {
+					end = totalLen
+				} else {
+					end = int(end64)
+				}
 			} else {
-				end = int(end64)
+				end = totalLen
+			}
+			if begin < 0 || begin >= end {
+				if !forceLoop {
+					shouldLoop = false
+				} else {
+					begin = 0
+					end = totalLen
+				}
 			}
 		} else {
-			end = totalLen
-		}
-		if begin < 0 || begin >= end {
-			if !forceLoop {
-				return nss, nil
-			}
 			begin = 0
 			end = totalLen
 		}
-	} else {
-		begin = 0
-		end = totalLen
+		if shouldLoop {
+			var err error
+			streamer, err = beep.Loop2(nss, beep.LoopBetween(begin, end))
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 
-	return beep.Loop2(nss, beep.LoopBetween(begin, end))
+	if pres.sampleRate > 0 && pres.sampleRate != desiredSampleRate {
+		streamer = beep.Resample(
+			resampleQuality,
+			beep.SampleRate(pres.sampleRate),
+			beep.SampleRate(desiredSampleRate),
+			streamer,
+		)
+	}
+	return streamer, nil
 }
 
 func (s *SndSys) stopSound(entnum, entchannel int) {

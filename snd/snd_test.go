@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"goquake/math/vec"
+
+	"github.com/gopxl/beep/v2"
 )
 
 func TestSndSysShutdownNoDeadlock(t *testing.T) {
@@ -212,6 +214,54 @@ func TestNewSoundStreamerLooping(t *testing.T) {
 		n, ok := s.Stream(buf)
 		if n != 8 || !ok {
 			t.Fatalf("expected (8, true), got (%d, %v)", n, ok)
+		}
+	})
+}
+
+func TestNewSoundStreamerResampling(t *testing.T) {
+	t.Run("matching sample rate does not wrap in resampler", func(t *testing.T) {
+		p := makeTestPCM(16, math.MaxUint32, 0)
+		s, err := newSoundStreamer(p, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if _, isResampler := s.(*beep.Resampler); isResampler {
+			t.Fatal("expected native sample rate sound not to be wrapped in Resampler")
+		}
+	})
+
+	t.Run("2x sample rate downsamples to half the frames", func(t *testing.T) {
+		p := makeTestPCM(100, math.MaxUint32, 0)
+		p.sampleRate = desiredSampleRate * 2
+		s, err := newSoundStreamer(p, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		buf := make([][2]float64, 32)
+		total := 0
+		for {
+			n, ok := s.Stream(buf)
+			total += n
+			if !ok {
+				break
+			}
+		}
+		if total != 50 {
+			t.Fatalf("expected 50 resampled frames for 100 frames at 2x rate, got %d", total)
+		}
+	})
+
+	t.Run("looping sound at higher sample rate loops cleanly after resampling", func(t *testing.T) {
+		p := makeTestPCM(16, 4, 8)
+		p.sampleRate = desiredSampleRate * 4
+		s, err := newSoundStreamer(p, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		buf := make([][2]float64, 64)
+		n, ok := s.Stream(buf)
+		if n != 64 || !ok {
+			t.Fatalf("expected continuous looping stream (64, true), got (%d, %v)", n, ok)
 		}
 	})
 }
