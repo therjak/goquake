@@ -10,7 +10,6 @@ type channel [8]*playingSound
 
 type aSounds struct {
 	sounds map[int]channel
-	local  *playingSound
 	// auto holds CHAN_AUTO (channel 0) sounds which do not override each other.
 	auto []*playingSound
 	// ambient holds entity 0 (static/ambient) sounds.
@@ -27,7 +26,7 @@ func newASounds() *aSounds {
 
 func (a *aSounds) add(p *playingSound) {
 	if p.entchannel < 0 {
-		a.local = p
+		// Local sounds are not spatialized or overridden and drain from the mixer on completion.
 		return
 	}
 	if p.entnum == 0 {
