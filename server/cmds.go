@@ -56,6 +56,7 @@ func (s *Server) EnqueueCommand(command string) {
 	s.cmdMu.Lock()
 	s.cmdQueue = append(s.cmdQueue, command)
 	s.cmdMu.Unlock()
+	s.signalCmd()
 }
 
 func (s *Server) drainCommands() {

@@ -557,3 +557,89 @@ func TestServerStatusAccessorsConcurrent(t *testing.T) {
 	close(stop)
 	wg.Wait()
 }
+
+func TestServerSignalChannels(t *testing.T) {
+	s := NewServer()
+
+	// EnqueueCommand signals cmdNotify and coalesces without blocking.
+	s.EnqueueCommand("echo a")
+	s.EnqueueCommand("echo b")
+	select {
+	case <-s.cmdNotify:
+	default:
+		t.Fatal("expected cmdNotify signal after EnqueueCommand")
+	}
+	select {
+	case <-s.cmdNotify:
+		t.Fatal("unexpected second cmdNotify signal")
+	default:
+	}
+
+	// Changing sv_tickrate signals tickRateChanged.
+	s.EnqueueCommand("sv_tickrate 60")
+	if err := s.FlushCommands(); err != nil {
+		t.Fatalf("FlushCommands() err = %v", err)
+	}
+	select {
+	case <-s.tickRateChanged:
+	default:
+		t.Fatal("expected tickRateChanged signal after sv_tickrate change")
+	}
+}
+
+func TestServerErrorPolling(t *testing.T) {
+	s := NewServer()
+
+	if _, ok := s.PollError(); ok {
+		t.Fatal("PollError() returned error before any report")
+	}
+
+	err1 := errors.New("err1")
+	err2 := errors.New("err2")
+	s.reportError(nil)
+	s.reportError(err1)
+	s.reportError(err2)
+
+	got, ok := s.PollError()
+	if !ok || !errors.Is(got, err1) {
+		t.Fatalf("first PollError() = (%v, %v), want (%v, true)", got, ok, err1)
+	}
+	got, ok = s.PollError()
+	if !ok || !errors.Is(got, err2) {
+		t.Fatalf("second PollError() = (%v, %v), want (%v, true)", got, ok, err2)
+	}
+	if _, ok := s.PollError(); ok {
+		t.Fatal("PollError() returned unexpected third error")
+	}
+
+	// Overflowing errCh must not block and should retain the latest error.
+	var lastErr error
+	for i := range 10 {
+		lastErr = errors.New(strings.Repeat("e", i+1))
+		s.reportError(lastErr)
+	}
+	var polled error
+	count := 0
+	for {
+		e, ok := s.PollError()
+		if !ok {
+			break
+		}
+		polled = e
+		count++
+	}
+	if count != cap(s.errCh) {
+		t.Errorf("drained %d errors, want %d", count, cap(s.errCh))
+	}
+	if !errors.Is(polled, lastErr) {
+		t.Errorf("last polled error = %v, want %v", polled, lastErr)
+	}
+
+	s.reportError(err1)
+	if err := s.Shutdown(); err != nil {
+		t.Fatalf("Shutdown() err = %v", err)
+	}
+	if _, ok := s.PollError(); ok {
+		t.Error("PollError() returned error after Shutdown")
+	}
+}
