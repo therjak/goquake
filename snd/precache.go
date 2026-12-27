@@ -20,12 +20,19 @@ func (sys *SndSys) NewPrecache(snds ...Sound) *SoundPrecache {
 		sys: sys,
 		id:  uuid.NewV7(),
 	}
-	sys.addCache <- cacheRequest{
+	select {
+	case sys.addCache <- cacheRequest{
 		id:   s.id,
 		snds: snds,
+	}:
+	case <-sys.done:
+		return nil
 	}
 	runtime.AddCleanup(s, func(id uuid.UUID) {
-		sys.removeCache <- id
+		select {
+		case sys.removeCache <- id:
+		case <-sys.done:
+		}
 	}, s.id)
 	return s
 }
@@ -34,7 +41,8 @@ func (sp *SoundPrecache) Start(entnum int, entchannel int, sfx int, sndOrigin ve
 	if sp == nil || sp.sys == nil {
 		return
 	}
-	sp.sys.start <- Start{
+	select {
+	case sp.sys.start <- Start{
 		entityNum:   entnum,
 		entityChan:  entchannel,
 		cache:       sp.id,
@@ -43,6 +51,8 @@ func (sp *SoundPrecache) Start(entnum int, entchannel int, sfx int, sndOrigin ve
 		volume:      fvol,
 		attenuation: attenuation,
 		looping:     false,
+	}:
+	case <-sp.sys.done:
 	}
 }
 
@@ -50,7 +60,8 @@ func (sp *SoundPrecache) StartAmbient(sfx int, sndOrigin vec.Vec3, fvol float32,
 	if sp == nil || sp.sys == nil {
 		return
 	}
-	sp.sys.start <- Start{
+	select {
+	case sp.sys.start <- Start{
 		entityNum:   0,
 		entityChan:  0,
 		cache:       sp.id,
@@ -59,5 +70,7 @@ func (sp *SoundPrecache) StartAmbient(sfx int, sndOrigin vec.Vec3, fvol float32,
 		volume:      fvol,
 		attenuation: attenuation,
 		looping:     true,
+	}:
+	case <-sp.sys.done:
 	}
 }

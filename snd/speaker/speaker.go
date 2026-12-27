@@ -21,6 +21,7 @@ const otoFormat = oto.FormatSignedInt16LE
 
 var (
 	mu      sync.Mutex
+	stateMu sync.Mutex
 	mixer   beep.Mixer
 	context *oto.Context
 	player  *oto.Player
@@ -34,6 +35,8 @@ var (
 // bufferSize means lower CPU usage and more reliable playback. Lower bufferSize means better
 // responsiveness and less delay.
 func Init(sampleRate beep.SampleRate, bufferSize int) error {
+	stateMu.Lock()
+	defer stateMu.Unlock()
 	if context != nil {
 		return errors.New("speaker cannot be initialized more than once")
 	}
@@ -75,15 +78,22 @@ func Init(sampleRate beep.SampleRate, bufferSize int) error {
 // there is certainly no need to call Close even when the program doesn't play anymore, because
 // in properly set systems, the default mixer handles multiple concurrent processes.
 func Close() {
-	if player != nil {
-		player.Close()
-		player = nil
+	stateMu.Lock()
+	p := player
+	player = nil
+	if p != nil {
+		p.Close()
+	}
+	stateMu.Unlock()
+	if p != nil {
 		Clear()
 	}
 }
 
 // Volume returns the current volume [0-1].
 func Volume() float64 {
+	stateMu.Lock()
+	defer stateMu.Unlock()
 	if player == nil {
 		return 0
 	}
@@ -93,6 +103,8 @@ func Volume() float64 {
 // SetVolume sets the volume.
 // volume must be in between 0 and 1. SetVolume panics otherwise.
 func SetVolume(volume float64) {
+	stateMu.Lock()
+	defer stateMu.Unlock()
 	if player == nil {
 		return
 	}
@@ -143,6 +155,8 @@ func PlayAndWait(s ...beep.Streamer) {
 // This function is intended to save resources when no audio is playing.
 // To suspend individual streams, use the beep.Ctrl.
 func Suspend() error {
+	stateMu.Lock()
+	defer stateMu.Unlock()
 	if context == nil {
 		return nil
 	}
@@ -155,6 +169,8 @@ func Suspend() error {
 
 // Resume resumes the entire audio play, which was suspended by Suspend.
 func Resume() error {
+	stateMu.Lock()
+	defer stateMu.Unlock()
 	if context == nil {
 		return nil
 	}
