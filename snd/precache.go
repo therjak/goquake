@@ -3,14 +3,17 @@ package snd
 import (
 	"runtime"
 	"slices"
+	"sync"
 	"uuid"
 
 	"goquake/math/vec"
 )
 
 type SoundPrecache struct {
-	sys *SndSys
-	id  uuid.UUID
+	sys       *SndSys
+	id        uuid.UUID
+	cleanup   runtime.Cleanup
+	closeOnce sync.Once
 }
 
 func (sys *SndSys) NewPrecache(snds ...Sound) *SoundPrecache {
@@ -29,13 +32,28 @@ func (sys *SndSys) NewPrecache(snds ...Sound) *SoundPrecache {
 	case <-sys.done:
 		return nil
 	}
-	runtime.AddCleanup(s, func(id uuid.UUID) {
+	s.cleanup = runtime.AddCleanup(s, func(id uuid.UUID) {
 		select {
 		case sys.removeCache <- id:
 		case <-sys.done:
 		}
 	}, s.id)
 	return s
+}
+
+// Close deterministically releases the precache from the sound system.
+// It is safe to call on a nil receiver or multiple times.
+func (sp *SoundPrecache) Close() {
+	if sp == nil || sp.sys == nil {
+		return
+	}
+	sp.closeOnce.Do(func() {
+		sp.cleanup.Stop()
+		select {
+		case sp.sys.removeCache <- sp.id:
+		case <-sp.sys.done:
+		}
+	})
 }
 
 func (sp *SoundPrecache) Start(entnum int, entchannel int, sfx int, sndOrigin vec.Vec3, fvol float32, attenuation float32) {

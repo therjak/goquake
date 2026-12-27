@@ -45,4 +45,5 @@ func TestSoundNilSafety(t *testing.T) {
 	var nilPrecache *qsnd.SoundPrecache
 	nilPrecache.Start(0, 0, 0, vec.Vec3{}, 1.0, 1.0)
 	nilPrecache.StartAmbient(0, vec.Vec3{}, 1.0, 1.0)
+	nilPrecache.Close()
 }
