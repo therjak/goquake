@@ -131,3 +131,36 @@ func TestASoundsUpdatePrunesFinishedSounds(t *testing.T) {
 		t.Fatalf("expected finished ambient sounds to be pruned, got %d entries", len(as.ambient))
 	}
 }
+
+func TestASoundsStopAmbientEntityZero(t *testing.T) {
+	as := newASounds()
+
+	amb0 := &playingSound{sound: constStreamer{}, entnum: 0, entchannel: 0}
+	amb1 := &playingSound{sound: constStreamer{}, entnum: 0, entchannel: 1}
+	ambMasked1 := &playingSound{sound: constStreamer{}, entnum: 0, entchannel: 8 | 1}
+
+	as.add(amb0)
+	as.add(amb1)
+	as.add(ambMasked1)
+
+	// Stopping channel 1 on entity 0 stops both channel 1 and masked (8|1) sounds, leaving channel 0 playing.
+	as.stop(0, 1)
+	if !amb1.isDone() || !ambMasked1.isDone() {
+		t.Fatal("expected entity 0 channel 1 sounds to be stopped")
+	}
+	if amb0.isDone() {
+		t.Fatal("expected entity 0 channel 0 sound to remain active")
+	}
+	if len(as.ambient) != 1 || as.ambient[0] != amb0 {
+		t.Fatalf("expected only amb0 remaining in ambient slice, got %v", as.ambient)
+	}
+
+	// Stopping channel 0 on entity 0 stops the remaining ambient sound and empties the slice.
+	as.stop(0, 0)
+	if !amb0.isDone() {
+		t.Fatal("expected entity 0 channel 0 sound to be stopped")
+	}
+	if len(as.ambient) != 0 {
+		t.Fatalf("expected ambient slice to be empty, got %d entries", len(as.ambient))
+	}
+}
