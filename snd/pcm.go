@@ -253,6 +253,17 @@ func parseWAV(filename string, file wavReader) (*pcmSound, error) {
 	}
 	output.loopStart = math.MaxUint32
 
+	type cueEntry struct {
+		id           uint32
+		sampleOffset uint32
+	}
+	type markEntry struct {
+		cuePointID   uint32
+		sampleLength uint32
+	}
+	var cues []cueEntry
+	var marks []markEntry
+
 	gotData := false
 	for _, c := range chunks {
 		id := string(c.ID[:])
@@ -284,6 +295,11 @@ func parseWAV(filename string, file wavReader) (*pcmSound, error) {
 			if err := binary.Read(c.Data, binary.LittleEndian, &numCuePoints); err != nil {
 				return nil, fmt.Errorf("Invalid CuePoints: %v", err)
 			}
+			const cuePointSize = 24
+			maxCuePoints := uint64((c.Data.Size() - 4) / cuePointSize)
+			if uint64(numCuePoints) > maxCuePoints {
+				return nil, fmt.Errorf("Invalid CuePoints: %d exceeds chunk size", numCuePoints)
+			}
 			var cuePoint struct {
 				ID           uint32
 				Pos          uint32
@@ -292,11 +308,14 @@ func parseWAV(filename string, file wavReader) (*pcmSound, error) {
 				BlockStart   uint32
 				SampleOffset uint32
 			}
-			if numCuePoints > 0 {
+			for range numCuePoints {
 				if err := binary.Read(c.Data, binary.LittleEndian, &cuePoint); err != nil {
 					return nil, fmt.Errorf("Invalid CuePoint: %v", err)
 				}
-				output.loopStart = cuePoint.SampleOffset
+				cues = append(cues, cueEntry{
+					id:           cuePoint.ID,
+					sampleOffset: cuePoint.SampleOffset,
+				})
 			}
 		case "LIST":
 			// off 0x00: 4byte 'LIST'
@@ -330,7 +349,7 @@ func parseWAV(filename string, file wavReader) (*pcmSound, error) {
 				}
 				if string(adtlHeader.ID[:]) == "ltxt" && subSize >= 12 {
 					var adtl struct {
-						CuePointID   [4]byte
+						CuePointID   uint32
 						SampleLength uint32
 						PurposeID    [4]byte
 						/*
@@ -347,8 +366,10 @@ func parseWAV(filename string, file wavReader) (*pcmSound, error) {
 						return nil, fmt.Errorf("Invalid adtl: %v", err)
 					}
 					if string(adtl.PurposeID[:]) == "mark" {
-						output.loopSamples = adtl.SampleLength
-						break
+						marks = append(marks, markEntry{
+							cuePointID:   adtl.CuePointID,
+							sampleLength: adtl.SampleLength,
+						})
 					}
 				}
 				paddedSubSize := subSize
@@ -361,6 +382,25 @@ func parseWAV(filename string, file wavReader) (*pcmSound, error) {
 	}
 	if !gotData {
 		return nil, fmt.Errorf("missing data chunk: %v", filename)
+	}
+	if len(cues) > 0 {
+		matched := false
+		for _, m := range marks {
+			for _, cue := range cues {
+				if cue.id == m.cuePointID {
+					output.loopStart = cue.sampleOffset
+					output.loopSamples = m.sampleLength
+					matched = true
+					break
+				}
+			}
+			if matched {
+				break
+			}
+		}
+		if !matched {
+			output.loopStart = cues[0].sampleOffset
+		}
 	}
 	return output, nil
 }
