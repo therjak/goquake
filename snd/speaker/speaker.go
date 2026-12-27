@@ -100,13 +100,17 @@ func Volume() float64 {
 	return player.Volume()
 }
 
-// SetVolume sets the volume.
-// volume must be in between 0 and 1. SetVolume panics otherwise.
+// SetVolume sets the volume, clamping to [0, 1].
 func SetVolume(volume float64) {
 	stateMu.Lock()
 	defer stateMu.Unlock()
 	if player == nil {
 		return
+	}
+	if !(volume >= 0) {
+		volume = 0
+	} else if volume > 1 {
+		volume = 1
 	}
 	player.SetVolume(volume)
 }

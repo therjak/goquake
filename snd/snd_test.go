@@ -215,3 +215,30 @@ func TestNewSoundStreamerLooping(t *testing.T) {
 		}
 	})
 }
+
+func TestSndSysSetVolumeClamps(t *testing.T) {
+	s := &SndSys{
+		volume: make(chan float32, 1),
+		done:   make(chan struct{}),
+	}
+
+	cases := []struct {
+		in   float32
+		want float32
+	}{
+		{-1.5, 0},
+		{0, 0},
+		{0.5, 0.5},
+		{1, 1},
+		{2.5, 1},
+		{float32(math.NaN()), 0},
+	}
+
+	for _, tc := range cases {
+		s.SetVolume(tc.in)
+		got := <-s.volume
+		if got != tc.want {
+			t.Errorf("SetVolume(%v): got %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}
