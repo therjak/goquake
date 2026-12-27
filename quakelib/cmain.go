@@ -152,6 +152,7 @@ func CallCMain() error {
 
 	svTODO.Start()
 	defer svTODO.Stop()
+	defer shutdown()
 
 	r := newRunner(cmdl.Dedicated())
 	return r.run()
@@ -256,7 +257,6 @@ func (r *runner) run() error {
 							slog.Error("Server shutdown failed during host error", slog.Any("err", serr))
 						}
 					}
-					shutdown()
 					return fmt.Errorf("host error: %w", err)
 				}
 				handleFrameError(err)
@@ -474,6 +474,14 @@ func HostWriteConfiguration() error {
 }
 
 func shutdown() {
+	shutdownInternal(false)
+}
+
+func shutdownOnMainThread() {
+	shutdownInternal(true)
+}
+
+func shutdownInternal(onMainThread bool) {
 	screen.disabled = true
 	if hostInitialized {
 		if err := svTODO.FlushCommands(); err != nil {
@@ -492,7 +500,11 @@ func shutdown() {
 			}
 		}
 		snd.Shutdown()
-		videoShutdown()
+		if onMainThread {
+			videoShutdown()
+		} else {
+			mainthread.Call(videoShutdown)
+		}
 	}
 }
 

@@ -17,6 +17,14 @@ const (
 	ElementArrayBuffer = gl.ELEMENT_ARRAY_BUFFER
 )
 
+var contextActive bool
+
+// SetContextActive records whether an OpenGL context is currently active on the
+// main thread. Must only be called from the main thread.
+func SetContextActive(active bool) {
+	contextActive = active
+}
+
 type Program struct {
 	prog uint32
 }
@@ -71,6 +79,9 @@ func NewProgramWithGeometry(vertex, geometry, fragment string) (*Program, error)
 
 func deleteProgram(p uint32) {
 	mainthread.CallNonBlock(func() {
+		if !contextActive {
+			return
+		}
 		gl.DeleteProgram(p)
 	})
 }
@@ -103,6 +114,9 @@ func NewBuffer(target uint32) *Buffer {
 
 func deleteBuffer(buf uint32) {
 	mainthread.CallNonBlock(func() {
+		if !contextActive {
+			return
+		}
 		gl.DeleteBuffers(1, &buf)
 	})
 }
@@ -135,6 +149,9 @@ func NewVertexArray() *VertexArray {
 
 func deleteVertexArray(va uint32) {
 	mainthread.CallNonBlock(func() {
+		if !contextActive {
+			return
+		}
 		gl.DeleteVertexArrays(1, &va)
 	})
 }

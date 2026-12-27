@@ -14,17 +14,19 @@ func init() {
 
 func QError(format string) {
 	debug.PrintStack()
-	shutdown()
+	shutdownOnMainThread()
 	log.Fatal(format)
 }
 
 func QErrorf(format string, v ...any) {
 	debug.PrintStack()
-	shutdown()
+	shutdownOnMainThread()
 	log.Fatalf(format, v...)
 }
 
 func Sys_Quit() {
-	shutdown()
-	quitChan <- true
+	select {
+	case quitChan <- true:
+	default:
+	}
 }

@@ -348,8 +348,9 @@ func vidUnlock(_ cbuf.Arguments) error {
 func videoShutdown() {
 	inputDeactivate(true) // from IN_Shutdown
 	if videoInitialized {
-		sdl.QuitSubSystem(sdl.INIT_VIDEO)
+		videoInitialized = false
 		window.Shutdown()
+		sdl.QuitSubSystem(sdl.INIT_VIDEO)
 	}
 }
 
