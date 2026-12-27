@@ -769,7 +769,7 @@ func clientInit() {
 func (c *Client) LerpPoint() float64 {
 	f := c.messageTime - c.messageTimeOld
 
-	if f == 0 || cls.timeDemo || ServerActive() {
+	if f == 0 || cls.timeDemo {
 		c.time = c.messageTime
 		return 1
 	}
