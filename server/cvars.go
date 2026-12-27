@@ -36,6 +36,7 @@ type serverCvars struct {
 	noStep           *cvar.Cvar
 	profile          *cvar.Cvar
 	stopSpeed        *cvar.Cvar
+	tickRate         *cvar.Cvar
 
 	// QuakeC VM / dedicated server cvars
 	campaign     *cvar.Cvar
@@ -93,6 +94,7 @@ func newServerCvars() *serverCvars {
 		noStep:           add(cvar.New("sv_nostep", "0", cvar.NONE)),
 		profile:          add(cvar.New("serverprofile", "0", cvar.NONE)),
 		stopSpeed:        add(cvar.New("sv_stopspeed", "100", cvar.NONE)),
+		tickRate:         add(cvar.New("sv_tickrate", "72", cvar.ARCHIVE)),
 
 		campaign:     add(cvar.New("campaign", "0", cvar.NONE)),
 		gameCfg:      add(cvar.New("gamecfg", "0", cvar.NONE)),

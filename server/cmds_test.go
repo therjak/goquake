@@ -467,3 +467,47 @@ func TestServerLoadMissingFileNotifiesFailure(t *testing.T) {
 		t.Errorf("expected read error in conlog, got:\n%s", string(buf.Dump()))
 	}
 }
+
+func TestServerTickRateCvar(t *testing.T) {
+	if !IsServerCvar("sv_tickrate") {
+		t.Fatal("IsServerCvar(\"sv_tickrate\") = false, want true")
+	}
+
+	s := NewServer()
+	if got := s.cvars.tickRate.Value(); got != 72 {
+		t.Fatalf("default sv_tickrate = %v, want 72", got)
+	}
+
+	cases := []struct {
+		cmd  string
+		want float32
+	}{
+		{"sv_tickrate 20", 20},
+		{"sv_tickrate 120", 120},
+		{"sv_tickrate 0", 10},
+		{"sv_tickrate -5", 10},
+		{"sv_tickrate 5", 10},
+		{"sv_tickrate 5000", 1000},
+	}
+	for _, tc := range cases {
+		s.EnqueueCommand(tc.cmd)
+		if err := s.FlushCommands(); err != nil {
+			t.Fatalf("FlushCommands(%q) err = %v", tc.cmd, err)
+		}
+		if got := s.cvars.tickRate.Value(); got != tc.want {
+			t.Errorf("after %q: sv_tickrate = %v, want %v", tc.cmd, got, tc.want)
+		}
+	}
+
+	s.EnqueueCommand("sv_tickrate 60")
+	if err := s.FlushCommands(); err != nil {
+		t.Fatalf("FlushCommands() err = %v", err)
+	}
+	var b strings.Builder
+	if err := s.WriteArchivedCvars(&b); err != nil {
+		t.Fatalf("WriteArchivedCvars() err = %v", err)
+	}
+	if !strings.Contains(b.String(), "sv_tickrate \"60\"\n") {
+		t.Errorf("WriteArchivedCvars() missing sv_tickrate \"60\", got:\n%s", b.String())
+	}
+}

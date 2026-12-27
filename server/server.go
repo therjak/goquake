@@ -304,6 +304,19 @@ func (s *Server) initCallbacks() {
 		s.updateConfigSnapshot()
 	})
 
+	const (
+		minTickRate float32 = 10
+		maxTickRate float32 = 1000
+	)
+	s.cvars.tickRate.SetCallback(func(cv *cvar.Cvar) {
+		v := math.Clamp(minTickRate, cv.Value(), maxTickRate)
+		if cv.Value() != v {
+			cv.SetValue(v)
+			return
+		}
+		s.updateArchivedCvars()
+	})
+
 	updateArchived := func(*cvar.Cvar) {
 		s.updateArchivedCvars()
 	}
