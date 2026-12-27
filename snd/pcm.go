@@ -385,17 +385,20 @@ func parseWAV(filename string, file wavReader) (*pcmSound, error) {
 	}
 	if len(cues) > 0 {
 		matched := false
-		for _, m := range marks {
+		if len(marks) > 0 {
+			cueByID := make(map[uint32]uint32, len(cues))
 			for _, cue := range cues {
-				if cue.id == m.cuePointID {
-					output.loopStart = cue.sampleOffset
+				if _, exists := cueByID[cue.id]; !exists {
+					cueByID[cue.id] = cue.sampleOffset
+				}
+			}
+			for _, m := range marks {
+				if off, ok := cueByID[m.cuePointID]; ok {
+					output.loopStart = off
 					output.loopSamples = m.sampleLength
 					matched = true
 					break
 				}
-			}
-			if matched {
-				break
 			}
 		}
 		if !matched {
