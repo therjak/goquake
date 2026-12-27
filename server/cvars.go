@@ -6,6 +6,11 @@ import (
 	"goquake/cvar"
 )
 
+const (
+	minTickRate float32 = 10
+	maxTickRate float32 = 1000
+)
+
 type serverCvars struct {
 	registry *cvar.Cvars
 

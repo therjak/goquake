@@ -91,6 +91,10 @@ func (p *frameProfile) endFunc() {
 // FlushCommands drains and executes any queued server commands and refreshes
 // archived cvar snapshots without advancing the simulation frame.
 func (s *Server) FlushCommands() error {
+	return s.doSync(s.flushCommands)
+}
+
+func (s *Server) flushCommands() error {
 	s.drainCommands()
 	hadCmds := s.cbuf.Buf() != ""
 	if err := s.cbuf.Execute(); err != nil {
@@ -103,10 +107,14 @@ func (s *Server) FlushCommands() error {
 }
 
 func (s *Server) ServerFrame() error {
+	return s.serverFrame()
+}
+
+func (s *Server) serverFrame() error {
 	// keep the random time dependent
 	s.rand.NewSeed(uint32(time.Now().UnixNano()))
 
-	if err := s.FlushCommands(); err != nil {
+	if err := s.flushCommands(); err != nil {
 		return err
 	}
 	if !s.active.Load() {
