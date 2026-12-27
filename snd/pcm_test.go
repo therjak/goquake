@@ -226,4 +226,27 @@ func TestParseWAVValidationAndOddDataChunk(t *testing.T) {
 			t.Fatalf("expected loopStart=2 loopSamples=5, got loopStart=%d loopSamples=%d", pcm.loopStart, pcm.loopSamples)
 		}
 	})
+
+	t.Run("ignores short or empty LIST chunk", func(t *testing.T) {
+		var buf bytes.Buffer
+		buf.Write(buildWAV(1, 8, 1, 11025, []byte{10, 20, 30, 40}))
+
+		// Append empty LIST chunk (size 0) and short LIST chunk (size 2).
+		buf.WriteString("LIST")
+		binary.Write(&buf, binary.LittleEndian, uint32(0))
+		buf.WriteString("LIST")
+		binary.Write(&buf, binary.LittleEndian, uint32(2))
+		buf.Write([]byte{0x01, 0x02})
+
+		b := buf.Bytes()
+		binary.LittleEndian.PutUint32(b[4:8], uint32(len(b)-8))
+
+		pcm, err := parseWAV("short_list.wav", bytes.NewReader(b))
+		if err != nil {
+			t.Fatalf("parseWAV failed with short LIST chunk: %v", err)
+		}
+		if len(pcm.data) != 4 {
+			t.Fatalf("expected 4 data bytes, got %d", len(pcm.data))
+		}
+	})
 }

@@ -297,6 +297,9 @@ func parseWAV(filename string, file wavReader) (*pcmSound, error) {
 			// off 0x04: 4byte chunk data size
 			// off 0x08: 4byte list type id ('adtl' for associated data list)
 			// off 0x0c: subchunks
+			if c.Data.Size() < 4 {
+				continue
+			}
 			var listType [4]byte
 			if err := binary.Read(c.Data, binary.LittleEndian, &listType); err != nil {
 				return nil, fmt.Errorf("Invalid LIST type: %v", err)
