@@ -25,7 +25,6 @@ const (
 var (
 	mustSampleRate = desiredSampleRate
 	mustChannelNum = desiredChannelNum
-	activeSounds   = newASounds()
 )
 
 const Local = -1
@@ -81,7 +80,7 @@ func (s *SndSys) startSound(start Start) {
 	// TODO: we need to check the samplerate of the sound to match the speaker
 
 	ps.spatialize(s.listener.ID, s.listener.Origin, s.listener.Right) // update panning
-	activeSounds.add(ps)
+	s.activeSounds.add(ps)
 	speaker.Play(ps)
 }
 
@@ -123,12 +122,12 @@ func newSoundStreamer(pres *pcmSound, forceLoop bool) (beep.Streamer, error) {
 
 func (s *SndSys) stopSound(entnum, entchannel int) {
 	// why does the server know which channel to stop
-	activeSounds.stop(entnum, entchannel)
+	s.activeSounds.stop(entnum, entchannel)
 }
 
 func (s *SndSys) stopAllSound() {
 	speaker.Clear()
-	activeSounds = newASounds()
+	s.activeSounds = newASounds()
 }
 
 type listener struct {
@@ -140,7 +139,7 @@ type listener struct {
 func (s *SndSys) updateListener(l listener) {
 	// update the direction and distance to all sound sources
 	s.listener = l
-	activeSounds.update(s.listener.ID, s.listener.Origin, s.listener.Right)
+	s.activeSounds.update(s.listener.ID, s.listener.Origin, s.listener.Right)
 }
 
 func (s *SndSys) createCache(cr cacheRequest) {
@@ -180,24 +179,26 @@ func InitSoundSystem(stop chan struct{}) *SndSys {
 
 func newSndSys(stop chan struct{}) *SndSys {
 	s := &SndSys{
-		cache:       make(map[uuid.UUID][]*pcmSound),
-		shutdown:    stop,
-		shutdownReq: make(chan struct{}),
-		done:        make(chan struct{}),
-		block:       make(chan bool),
-		volume:      make(chan float32),
-		stop:        make(chan Stop),
-		stopAll:     make(chan bool),
-		update:      make(chan listener),
-		start:       make(chan Start),
-		removeCache: make(chan uuid.UUID),
-		addCache:    make(chan cacheRequest),
+		activeSounds: newASounds(),
+		cache:        make(map[uuid.UUID][]*pcmSound),
+		shutdown:     stop,
+		shutdownReq:  make(chan struct{}),
+		done:         make(chan struct{}),
+		block:        make(chan bool),
+		volume:       make(chan float32),
+		stop:         make(chan Stop),
+		stopAll:      make(chan bool),
+		update:       make(chan listener),
+		start:        make(chan Start),
+		removeCache:  make(chan uuid.UUID),
+		addCache:     make(chan cacheRequest),
 	}
 	go s.run()
 	return s
 }
 
 type SndSys struct {
+	activeSounds *aSounds
 	cache        map[uuid.UUID][]*pcmSound
 	shutdown     chan struct{}
 	shutdownReq  chan struct{}
