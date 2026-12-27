@@ -114,6 +114,8 @@ func (p *sound) Stream(samples [][2]float64) (n int, ok bool) {
 			samples[j][0] = float64(int16(binary.LittleEndian.Uint16(d[i:]))) / (1 << 15)
 			samples[j][1] = float64(int16(binary.LittleEndian.Uint16(d[i+2:]))) / (1 << 15)
 		}
+	default:
+		return 0, false
 	}
 	p.pos += numBytes
 	return numFrames, true

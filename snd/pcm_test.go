@@ -107,6 +107,18 @@ func TestSoundStreamTruncatedAndZeroBytesPerFrame(t *testing.T) {
 	if n, ok := bad.Stream(buf); n != 0 || ok {
 		t.Fatalf("expected (0, false) for bytesPerFrame==0, got (%d, %v)", n, ok)
 	}
+
+	// Unsupported format combination must return (0, false) without advancing.
+	unsupported := newSound(&pcmSound{
+		numChans:      4,
+		bytesPerFrame: 8,
+		bitsPerSample: 16,
+		data:          make([]byte, 16),
+		dataSize:      16,
+	})
+	if n, ok := unsupported.Stream(buf); n != 0 || ok {
+		t.Fatalf("expected (0, false) for unsupported format, got (%d, %v)", n, ok)
+	}
 }
 
 func TestParseWAVValidationAndOddDataChunk(t *testing.T) {
