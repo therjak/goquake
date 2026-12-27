@@ -344,6 +344,11 @@ func (s *SndSys) SetVolume(v float32) {
 	if s == nil {
 		return
 	}
+	if !(v >= 0) {
+		v = 0
+	} else if v > 1 {
+		v = 1
+	}
 	select {
 	case s.volume <- v:
 	case <-s.done:
