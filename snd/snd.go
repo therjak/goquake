@@ -5,6 +5,7 @@ package snd
 import (
 	"log"
 	"path/filepath"
+	"sync"
 	"uuid"
 
 	"goquake/math/vec"
@@ -148,9 +149,15 @@ func InitSoundSystem(stop chan struct{}) *SndSys {
 		log.Println(err)
 		return nil
 	}
+	return newSndSys(stop)
+}
+
+func newSndSys(stop chan struct{}) *SndSys {
 	s := &SndSys{
 		cache:       make(map[uuid.UUID][]*pcmSound),
 		shutdown:    stop,
+		shutdownReq: make(chan struct{}),
+		done:        make(chan struct{}),
 		block:       make(chan bool),
 		volume:      make(chan float32),
 		stop:        make(chan Stop),
@@ -165,17 +172,20 @@ func InitSoundSystem(stop chan struct{}) *SndSys {
 }
 
 type SndSys struct {
-	cache       map[uuid.UUID][]*pcmSound
-	shutdown    chan struct{}
-	block       chan bool
-	volume      chan float32
-	stop        chan Stop
-	stopAll     chan bool
-	update      chan listener
-	start       chan Start
-	removeCache chan uuid.UUID
-	addCache    chan cacheRequest
-	listener    listener
+	cache        map[uuid.UUID][]*pcmSound
+	shutdown     chan struct{}
+	shutdownReq  chan struct{}
+	done         chan struct{}
+	shutdownOnce sync.Once
+	block        chan bool
+	volume       chan float32
+	stop         chan Stop
+	stopAll      chan bool
+	update       chan listener
+	start        chan Start
+	removeCache  chan uuid.UUID
+	addCache     chan cacheRequest
+	listener     listener
 }
 
 type cacheRequest struct {
@@ -205,10 +215,15 @@ type Sound struct {
 }
 
 func (s *SndSys) run() {
+	defer func() {
+		speaker.Close()
+		close(s.done)
+	}()
 	for {
 		select {
 		case <-s.shutdown:
-			speaker.Close()
+			return
+		case <-s.shutdownReq:
 			return
 		case b := <-s.block:
 			if b {
@@ -238,51 +253,72 @@ func (s *SndSys) Stop(entnum, entchannel int) {
 	if s == nil {
 		return
 	}
-	s.stop <- Stop{
+	select {
+	case s.stop <- Stop{
 		entityNum:  entnum,
 		entityChan: entchannel,
+	}:
+	case <-s.done:
 	}
 }
 func (s *SndSys) StopAll() {
 	if s == nil {
 		return
 	}
-	s.stopAll <- true
+	select {
+	case s.stopAll <- true:
+	case <-s.done:
+	}
 }
 
 func (s *SndSys) Update(id int, origin vec.Vec3, right vec.Vec3) {
 	if s == nil {
 		return
 	}
-	s.update <- listener{
+	select {
+	case s.update <- listener{
 		ID:     id,
 		Origin: origin,
 		Right:  right,
+	}:
+	case <-s.done:
 	}
 }
 
-// This should not exist but overall shutdown is to broken
+// Shutdown stops the sound system goroutine and closes the speaker.
 func (s *SndSys) Shutdown() {
 	if s == nil {
 		return
 	}
-	speaker.Close()
+	s.shutdownOnce.Do(func() {
+		close(s.shutdownReq)
+	})
+	<-s.done
 }
 func (s *SndSys) Unblock() {
 	if s == nil {
 		return
 	}
-	s.block <- false
+	select {
+	case s.block <- false:
+	case <-s.done:
+	}
 }
 func (s *SndSys) Block() {
 	if s == nil {
 		return
 	}
-	s.block <- true
+	select {
+	case s.block <- true:
+	case <-s.done:
+	}
 }
 func (s *SndSys) SetVolume(v float32) {
 	if s == nil {
 		return
 	}
-	s.volume <- v
+	select {
+	case s.volume <- v:
+	case <-s.done:
+	}
 }
