@@ -64,7 +64,7 @@ func (s *SndSys) startSound(start Start) {
 		return
 	}
 
-	ns, err := newSoundStreamer(pres, start.looping)
+	ns, looping, err := newSoundStreamer(pres, start.looping)
 	if err != nil {
 		log.Printf("%d: %v", start.sfx, err)
 		return
@@ -77,21 +77,29 @@ func (s *SndSys) startSound(start Start) {
 		entchannel:         start.entityChan,
 		distanceMultiplier: start.attenuation / clipDistance,
 		sound:              ns,
+		looping:            looping,
 	}
 
 	ps.spatialize(s.listener.ID, s.listener.Origin, s.listener.Right) // update panning
+	if !looping && start.entityChan >= 0 && !ps.isAudible() {
+		// One-shot sound started out of audible range: still stop any overridden channel.
+		if start.entityNum != 0 && start.entityChan&7 != 0 {
+			s.activeSounds.stop(start.entityNum, start.entityChan)
+		}
+		return
+	}
 	s.activeSounds.add(ps)
-	speaker.Play(ps)
 }
 
-func newSoundStreamer(pres *pcmSound, forceLoop bool) (beep.Streamer, error) {
+func newSoundStreamer(pres *pcmSound, forceLoop bool) (beep.Streamer, bool, error) {
 	nss := newSound(pres)
 	totalLen := nss.Len()
 	if totalLen <= 0 {
-		return nss, nil
+		return nss, false, nil
 	}
 
 	var streamer beep.Streamer = nss
+	looping := false
 	hasLoop := pres.loopStart != math.MaxUint32
 	if hasLoop || forceLoop {
 		var begin, end int
@@ -124,8 +132,9 @@ func newSoundStreamer(pres *pcmSound, forceLoop bool) (beep.Streamer, error) {
 			var err error
 			streamer, err = beep.Loop2(nss, beep.LoopBetween(begin, end))
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
+			looping = true
 		}
 	}
 
@@ -137,7 +146,7 @@ func newSoundStreamer(pres *pcmSound, forceLoop bool) (beep.Streamer, error) {
 			streamer,
 		)
 	}
-	return streamer, nil
+	return streamer, looping, nil
 }
 
 func (s *SndSys) stopSound(entnum, entchannel int) {
@@ -146,8 +155,8 @@ func (s *SndSys) stopSound(entnum, entchannel int) {
 }
 
 func (s *SndSys) stopAllSound() {
-	speaker.Clear()
-	s.activeSounds = newASounds()
+	s.mixer.clear()
+	s.activeSounds = newASoundsWithMixer(s.mixer)
 }
 
 type listener struct {
@@ -194,12 +203,19 @@ func InitSoundSystem(stop chan struct{}) *SndSys {
 		log.Println(err)
 		return nil
 	}
-	return newSndSys(stop)
+	mixer := newSoundMixer()
+	speaker.Play(mixer)
+	return newSndSysWithMixer(stop, mixer)
 }
 
 func newSndSys(stop chan struct{}) *SndSys {
+	return newSndSysWithMixer(stop, newSoundMixer())
+}
+
+func newSndSysWithMixer(stop chan struct{}, mixer *soundMixer) *SndSys {
 	s := &SndSys{
-		activeSounds: newASounds(),
+		mixer:        mixer,
+		activeSounds: newASoundsWithMixer(mixer),
 		cache:        make(map[uuid.UUID][]*pcmSound),
 		shutdown:     stop,
 		shutdownReq:  make(chan struct{}),
@@ -218,6 +234,7 @@ func newSndSys(stop chan struct{}) *SndSys {
 }
 
 type SndSys struct {
+	mixer        *soundMixer
 	activeSounds *aSounds
 	cache        map[uuid.UUID][]*pcmSound
 	shutdown     chan struct{}

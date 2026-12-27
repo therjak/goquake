@@ -28,6 +28,8 @@ type playingSound struct {
 	left               float64
 	origin             vec.Vec3
 	distanceMultiplier float32
+	looping            bool
+	inMixer            bool // owned by SndSys.run / aSounds
 	done               bool // if done it must no longer be updated
 	paused             bool
 }
@@ -45,6 +47,17 @@ func (s *playingSound) isDone() bool {
 	done := s.done
 	s.mu.Unlock()
 	return done
+}
+
+func (s *playingSound) audibleGain() float64 {
+	s.mu.Lock()
+	gain := max(s.left, s.right) * s.masterVolume
+	s.mu.Unlock()
+	return gain
+}
+
+func (s *playingSound) isAudible() bool {
+	return s.audibleGain() > 0
 }
 
 func (s *playingSound) spatialize(listener int, listenerPos, listenerRight vec.Vec3) {

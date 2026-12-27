@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+	"uuid"
 
 	"goquake/math/vec"
 
@@ -138,9 +139,12 @@ func makeTestPCM(numSamples int, loopStart, loopSamples uint32) *pcmSound {
 func TestNewSoundStreamerLooping(t *testing.T) {
 	t.Run("non-looping wav without forceLoop plays once", func(t *testing.T) {
 		p := makeTestPCM(4, math.MaxUint32, 0)
-		s, err := newSoundStreamer(p, false)
+		s, looping, err := newSoundStreamer(p, false)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
+		}
+		if looping {
+			t.Fatal("expected looping == false")
 		}
 		buf := make([][2]float64, 10)
 		n, ok := s.Stream(buf)
@@ -155,9 +159,12 @@ func TestNewSoundStreamerLooping(t *testing.T) {
 
 	t.Run("ambient wav without cue chunk loops whole sample", func(t *testing.T) {
 		p := makeTestPCM(4, math.MaxUint32, 0)
-		s, err := newSoundStreamer(p, true)
+		s, looping, err := newSoundStreamer(p, true)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
+		}
+		if !looping {
+			t.Fatal("expected looping == true")
 		}
 		buf := make([][2]float64, 10)
 		n, ok := s.Stream(buf)
@@ -172,9 +179,12 @@ func TestNewSoundStreamerLooping(t *testing.T) {
 
 	t.Run("wav with cue chunk and no ltxt loops from loopStart to end even without forceLoop", func(t *testing.T) {
 		p := makeTestPCM(6, 2, 0)
-		s, err := newSoundStreamer(p, false)
+		s, looping, err := newSoundStreamer(p, false)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
+		}
+		if !looping {
+			t.Fatal("expected looping == true")
 		}
 		buf := make([][2]float64, 10)
 		n, ok := s.Stream(buf)
@@ -189,9 +199,12 @@ func TestNewSoundStreamerLooping(t *testing.T) {
 
 	t.Run("wav with cue chunk and ltxt loops between loopStart and loopStart+loopSamples", func(t *testing.T) {
 		p := makeTestPCM(6, 1, 2)
-		s, err := newSoundStreamer(p, false)
+		s, looping, err := newSoundStreamer(p, false)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
+		}
+		if !looping {
+			t.Fatal("expected looping == true")
 		}
 		buf := make([][2]float64, 8)
 		n, ok := s.Stream(buf)
@@ -206,9 +219,12 @@ func TestNewSoundStreamerLooping(t *testing.T) {
 
 	t.Run("wav with overflowing loopSamples clamps to end without error", func(t *testing.T) {
 		p := makeTestPCM(4, 1, math.MaxUint32)
-		s, err := newSoundStreamer(p, true)
+		s, looping, err := newSoundStreamer(p, true)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
+		}
+		if !looping {
+			t.Fatal("expected looping == true")
 		}
 		buf := make([][2]float64, 8)
 		n, ok := s.Stream(buf)
@@ -221,7 +237,7 @@ func TestNewSoundStreamerLooping(t *testing.T) {
 func TestNewSoundStreamerResampling(t *testing.T) {
 	t.Run("matching sample rate does not wrap in resampler", func(t *testing.T) {
 		p := makeTestPCM(16, math.MaxUint32, 0)
-		s, err := newSoundStreamer(p, false)
+		s, _, err := newSoundStreamer(p, false)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -233,7 +249,7 @@ func TestNewSoundStreamerResampling(t *testing.T) {
 	t.Run("2x sample rate downsamples to half the frames", func(t *testing.T) {
 		p := makeTestPCM(100, math.MaxUint32, 0)
 		p.sampleRate = desiredSampleRate * 2
-		s, err := newSoundStreamer(p, false)
+		s, _, err := newSoundStreamer(p, false)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -254,9 +270,12 @@ func TestNewSoundStreamerResampling(t *testing.T) {
 	t.Run("looping sound at higher sample rate loops cleanly after resampling", func(t *testing.T) {
 		p := makeTestPCM(16, 4, 8)
 		p.sampleRate = desiredSampleRate * 4
-		s, err := newSoundStreamer(p, false)
+		s, looping, err := newSoundStreamer(p, false)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
+		}
+		if !looping {
+			t.Fatal("expected looping == true")
 		}
 		buf := make([][2]float64, 64)
 		n, ok := s.Stream(buf)
@@ -290,5 +309,85 @@ func TestSndSysSetVolumeClamps(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("SetVolume(%v): got %v, want %v", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestSndSysStartSoundOutOfRangeOneShot(t *testing.T) {
+	mixer := newSoundMixer()
+	cacheID := uuid.New()
+	s := &SndSys{
+		mixer:        mixer,
+		activeSounds: newASoundsWithMixer(mixer),
+		cache: map[uuid.UUID][]*pcmSound{
+			cacheID: {makeTestPCM(16, math.MaxUint32, 0)},
+		},
+		listener: listener{
+			ID:     1,
+			Origin: vec.Vec3{0, 0, 0},
+			Right:  vec.Vec3{0, 1, 0},
+		},
+	}
+
+	// Start an audible sound on entity 5, channel 1.
+	s.startSound(Start{
+		entityNum:   5,
+		entityChan:  1,
+		cache:       cacheID,
+		sfx:         0,
+		origin:      vec.Vec3{100, 0, 0},
+		volume:      1,
+		attenuation: 1,
+	})
+	prev := s.activeSounds.sounds[5][1]
+	if prev == nil || !prev.inMixer || mixer.len() != 1 {
+		t.Fatalf("expected audible sound to be active and in mixer, prev=%v mixer=%d", prev, mixer.len())
+	}
+
+	// An out-of-range one-shot on the same entity/channel must stop the overridden
+	// sound without adding the culled one-shot.
+	s.startSound(Start{
+		entityNum:   5,
+		entityChan:  1,
+		cache:       cacheID,
+		sfx:         0,
+		origin:      vec.Vec3{2000, 0, 0},
+		volume:      1,
+		attenuation: 1,
+	})
+	if !prev.isDone() || prev.inMixer {
+		t.Fatalf("expected overridden sound to be stopped and detached, done=%v inMixer=%v", prev.isDone(), prev.inMixer)
+	}
+	if mixer.len() != 0 || len(s.activeSounds.sounds) != 0 {
+		t.Fatalf("expected culled one-shot not to be tracked or mixed, mixer=%d sounds=%d", mixer.len(), len(s.activeSounds.sounds))
+	}
+
+	// An out-of-range one-shot on CHAN_AUTO (channel 0) must be culled without
+	// stopping existing auto sounds on the same entity.
+	s.startSound(Start{
+		entityNum:   5,
+		entityChan:  0,
+		cache:       cacheID,
+		sfx:         0,
+		origin:      vec.Vec3{100, 0, 0},
+		volume:      1,
+		attenuation: 1,
+	})
+	if len(s.activeSounds.auto) != 1 || mixer.len() != 1 {
+		t.Fatalf("expected audible auto sound to be active, auto=%d mixer=%d", len(s.activeSounds.auto), mixer.len())
+	}
+	autoPrev := s.activeSounds.auto[0]
+
+	s.startSound(Start{
+		entityNum:   5,
+		entityChan:  0,
+		cache:       cacheID,
+		sfx:         0,
+		origin:      vec.Vec3{2000, 0, 0},
+		volume:      1,
+		attenuation: 1,
+	})
+	if autoPrev.isDone() || !autoPrev.inMixer || len(s.activeSounds.auto) != 1 || mixer.len() != 1 {
+		t.Fatalf("expected out-of-range auto one-shot to be culled without stopping existing auto sound, done=%v inMixer=%v auto=%d mixer=%d",
+			autoPrev.isDone(), autoPrev.inMixer, len(s.activeSounds.auto), mixer.len())
 	}
 }
