@@ -279,9 +279,6 @@ var (
 
 // Runs all active servers
 func executeFrame() error {
-	// keep the random time dependent
-	svTODO.NewSeed(uint32(time.Now().UnixNano()))
-
 	timeUp := gametime.Update{
 		TimeDemo:  cls.timeDemo,
 		TimeScale: float64(cvars.HostTimeScale.Value()),

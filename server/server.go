@@ -121,7 +121,7 @@ type Server struct {
 
 	// active is used by the client to check if the server is local
 	// needs to be changed to a client state which gets the state change by channel
-	active   bool
+	active   atomic.Bool
 	paused   bool
 	loadGame bool
 
@@ -136,9 +136,17 @@ type Server struct {
 	cmdQueue []string
 
 	config      atomic.Pointer[GameConfig]
+	status      atomic.Pointer[serverStatus]
 	archivedCfg atomic.Pointer[string]
 	spawnEvents chan SpawnEvent
 	profile     *frameProfile
+}
+
+type serverStatus struct {
+	mapName         string
+	protocol        int
+	maxClients      int
+	maxClientsLimit int
 }
 
 // SpawnEvent reports the outcome of a server map or savegame spawn.
@@ -171,6 +179,7 @@ func NewServer() *Server {
 	s.profile = newFrameProfile(s)
 	s.initCallbacks()
 	s.updateConfigSnapshot()
+	s.updateStatusSnapshot()
 	s.updateArchivedCvars()
 	return s
 }
@@ -328,18 +337,34 @@ func (s *Server) initCallbacks() {
 	s.cvars.savedGameCfg.SetCallback(updateArchived)
 }
 
+func (s *Server) updateStatusSnapshot() {
+	s.status.Store(&serverStatus{
+		mapName:         s.name,
+		protocol:        s.defaultProtocol,
+		maxClients:      svs.maxClients,
+		maxClientsLimit: svs.maxClientsLimit,
+	})
+}
+
 func (s *Server) Map() string {
-	return s.name
+	if st := s.status.Load(); st != nil {
+		return st.mapName
+	}
+	return ""
 }
 
 func (s *Server) Protocol() int {
-	return s.defaultProtocol
+	if st := s.status.Load(); st != nil {
+		return st.protocol
+	}
+	return 0
 }
 
 func (s *Server) SetProtocol(pcl int) error {
 	switch pcl {
 	case protocol.NetQuake, protocol.FitzQuake, protocol.RMQ, protocol.GoQuake:
 		s.defaultProtocol = pcl
+		s.updateStatusSnapshot()
 		return nil
 	default:
 		return fmt.Errorf("Bad protocol version request %v. Accepted values: %v, %v, %v.",
@@ -348,15 +373,22 @@ func (s *Server) SetProtocol(pcl int) error {
 }
 
 func (s *Server) MaxClients() int {
-	return svs.maxClients
+	if st := s.status.Load(); st != nil {
+		return st.maxClients
+	}
+	return 0
 }
 
 func (s *Server) MaxClientsLimit() int {
-	return svs.maxClientsLimit
+	if st := s.status.Load(); st != nil {
+		return st.maxClientsLimit
+	}
+	return 0
 }
 
 func (s *Server) SetMaxClients(m int) {
 	svs.maxClients = m
+	s.updateStatusSnapshot()
 }
 
 func (s *Server) ActiveClients() int {
@@ -385,10 +417,6 @@ func (s *Server) StopListen() {
 	net.StopListen()
 }
 
-func (s *Server) NewSeed(seed uint32) {
-	s.rand.NewSeed(seed)
-}
-
 func (s *Server) notifyCallback(cv *cvar.Cvar) {
 	s.updateConfigSnapshot()
 	if !s.Active() {
@@ -405,7 +433,7 @@ func (s *Server) Active() bool {
 	if s == nil {
 		return false
 	}
-	return s.active
+	return s.active.Load()
 }
 
 func (s *Server) StartParticle(org, dir vec.Vec3, color, count int) {
@@ -1188,7 +1216,7 @@ func (s *Server) spawnSaveGameServer(data *protos.SaveGame) error {
 }
 
 func (s *Server) resetServer() error {
-	if !s.active {
+	if !s.active.Load() {
 		return nil
 	}
 	mapname := s.name // s.name gets cleared in spawnserver
@@ -1199,7 +1227,7 @@ func (s *Server) resetServer() error {
 }
 
 func (s *Server) reset() {
-	s.active = false
+	s.active.Store(false)
 	s.paused = false
 	s.loadGame = false
 	s.time = 1.0
@@ -1218,6 +1246,7 @@ func (s *Server) reset() {
 	s.soundPrecache = append(s.soundPrecache, string([]byte{0, 0, 0, 0, 0, 0, 0, 0}))
 	s.lightStyles = [64]string{}
 	s.name = ""
+	s.updateStatusSnapshot()
 	s.modelPrecache = s.modelPrecache[:0]
 	s.modelPrecache = append(s.modelPrecache, string([]byte{0, 0, 0, 0, 0, 0, 0, 0}))
 	s.models = s.models[:0]
@@ -1245,6 +1274,7 @@ func (s *Server) spawnServer(mapName string) error {
 	s.freeEdicts()
 	s.reset()
 	s.name = mapName
+	s.updateStatusSnapshot()
 	s.protocol = s.defaultProtocol
 
 	if s.protocol == protocol.RMQ || s.protocol == protocol.GoQuake {
@@ -1313,7 +1343,7 @@ func (s *Server) spawnServer(mapName string) error {
 		return err
 	}
 
-	s.active = true
+	s.active.Store(true)
 
 	// all setup is completed, any further precache statements are errors
 	s.state = ServerStateActive
@@ -1321,11 +1351,11 @@ func (s *Server) spawnServer(mapName string) error {
 	// run two frames to allow everything to settle
 	s.gametime.Reset()
 	if err := s.runPhysics(); err != nil {
-		s.active = false
+		s.active.Store(false)
 		return err
 	}
 	if err := s.runPhysics(); err != nil {
-		s.active = false
+		s.active.Store(false)
 		return err
 	}
 
@@ -1365,7 +1395,7 @@ func (s *Server) shutdownActive() error {
 		return nil
 	}
 
-	s.active = false
+	s.active.Store(false)
 
 	// flush any pending messages - like the score!!!
 	end := time.Now().Add(3 * time.Second)

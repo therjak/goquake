@@ -103,7 +103,7 @@ func TestServerChangelevelMissingMapNonFatal(t *testing.T) {
 	t.Cleanup(func() { conlog.SetDefault(orig) })
 
 	s := NewServer()
-	s.active = true
+	s.active.Store(true)
 	s.cbuf.AddText("changelevel nonexistent_map_xyz\n")
 	if err := s.cbuf.Execute(); err != nil {
 		t.Errorf("Execute() err = %v, want nil for missing map", err)
@@ -309,7 +309,7 @@ func TestServerWriteArchivedCvars(t *testing.T) {
 
 func TestServerShutdownActivePreservesQueuedCommands(t *testing.T) {
 	s := NewServer()
-	s.active = true
+	s.active.Store(true)
 	s.cvars.deathMatch.SetByString("1")
 
 	// Enqueue cvar updates and a trailing command, then tear down active state
@@ -510,4 +510,50 @@ func TestServerTickRateCvar(t *testing.T) {
 	if !strings.Contains(b.String(), "sv_tickrate \"60\"\n") {
 		t.Errorf("WriteArchivedCvars() missing sv_tickrate \"60\", got:\n%s", b.String())
 	}
+}
+
+func TestServerStatusAccessorsConcurrent(t *testing.T) {
+	origMaxClients := svs.maxClients
+	origMaxClientsLimit := svs.maxClientsLimit
+	t.Cleanup(func() {
+		svs.maxClients = origMaxClients
+		svs.maxClientsLimit = origMaxClientsLimit
+	})
+	svs.maxClients = 1
+	svs.maxClientsLimit = 8
+
+	s := NewServer()
+	t.Cleanup(s.StopListen)
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = s.Active()
+				_ = s.Map()
+				_ = s.Protocol()
+				_ = s.MaxClients()
+				_ = s.MaxClientsLimit()
+			}
+		}
+	})
+
+	for i := range 50 {
+		s.active.Store(i%2 == 0)
+		if i%2 == 0 {
+			s.SetProtocol(protocol.FitzQuake)
+		} else {
+			s.SetProtocol(protocol.RMQ)
+		}
+		s.SetMaxClients(1 + i%4)
+		s.name = "start"
+		s.updateStatusSnapshot()
+		s.reset()
+	}
+	close(stop)
+	wg.Wait()
 }
