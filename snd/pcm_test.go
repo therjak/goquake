@@ -134,4 +134,96 @@ func TestParseWAVValidationAndOddDataChunk(t *testing.T) {
 			t.Fatal("expected error for sampleRate == 0")
 		}
 	})
+
+	t.Run("ignores trailing junk bytes at EOF", func(t *testing.T) {
+		wav := buildWAV(1, 8, 1, 11025, []byte{10, 20, 30, 40})
+		wav = append(wav, 0x00, 0x01, 0x02) // 3 trailing bytes (< 8 byte chunk header)
+		pcm, err := parseWAV("trailing.wav", bytes.NewReader(wav))
+		if err != nil {
+			t.Fatalf("parseWAV failed with trailing bytes: %v", err)
+		}
+		if len(pcm.data) != 4 {
+			t.Fatalf("expected 4 data bytes, got %d", len(pcm.data))
+		}
+	})
+
+	t.Run("rejects missing data chunk", func(t *testing.T) {
+		var buf bytes.Buffer
+		buf.WriteString("RIFF")
+		binary.Write(&buf, binary.LittleEndian, uint32(28))
+		buf.WriteString("WAVE")
+		buf.WriteString("fmt ")
+		binary.Write(&buf, binary.LittleEndian, uint32(16))
+		binary.Write(&buf, binary.LittleEndian, uint16(1))
+		binary.Write(&buf, binary.LittleEndian, uint16(1))
+		binary.Write(&buf, binary.LittleEndian, uint32(11025))
+		binary.Write(&buf, binary.LittleEndian, uint32(11025))
+		binary.Write(&buf, binary.LittleEndian, uint16(1))
+		binary.Write(&buf, binary.LittleEndian, uint16(8))
+
+		if _, err := parseWAV("nodata.wav", bytes.NewReader(buf.Bytes())); err == nil {
+			t.Fatal("expected error for missing data chunk")
+		}
+	})
+
+	t.Run("rejects chunk size exceeding file size", func(t *testing.T) {
+		wav := buildWAV(1, 8, 1, 11025, []byte{10, 20, 30, 40})
+		// Corrupt the data chunk size to be larger than the file.
+		dataSizeOffset := 12 + 8 + 16 + 4
+		binary.LittleEndian.PutUint32(wav[dataSizeOffset:dataSizeOffset+4], 999999)
+		if _, err := parseWAV("oversized.wav", bytes.NewReader(wav)); err == nil {
+			t.Fatal("expected error for chunk size exceeding file size")
+		}
+	})
+
+	t.Run("finds ltxt mark after preceding labl subchunk in LIST adtl", func(t *testing.T) {
+		var buf bytes.Buffer
+		buf.Write(buildWAV(1, 8, 1, 11025, []byte{1, 2, 3, 4, 5, 6, 7, 8}))
+
+		// Append cue chunk with 1 cue point at sample offset 2.
+		buf.WriteString("cue ")
+		binary.Write(&buf, binary.LittleEndian, uint32(4+24))
+		binary.Write(&buf, binary.LittleEndian, uint32(1)) // numCuePoints
+		binary.Write(&buf, binary.LittleEndian, uint32(1)) // ID
+		binary.Write(&buf, binary.LittleEndian, uint32(2)) // Pos
+		buf.WriteString("data")                            // DataChunkID
+		binary.Write(&buf, binary.LittleEndian, uint32(0)) // ChunkStart
+		binary.Write(&buf, binary.LittleEndian, uint32(0)) // BlockStart
+		binary.Write(&buf, binary.LittleEndian, uint32(2)) // SampleOffset
+
+		// Append unknown JUNK chunk between cue and LIST.
+		buf.WriteString("JUNK")
+		binary.Write(&buf, binary.LittleEndian, uint32(2))
+		buf.Write([]byte{0, 0})
+
+		// Append LIST/adtl with odd-sized labl subchunk followed by ltxt mark.
+		var adtl bytes.Buffer
+		adtl.WriteString("adtl")
+		adtl.WriteString("labl")
+		binary.Write(&adtl, binary.LittleEndian, uint32(5)) // odd size: 4-byte ID + 1-byte label
+		binary.Write(&adtl, binary.LittleEndian, uint32(1))
+		adtl.WriteByte('a')
+		adtl.WriteByte(0) // word alignment padding
+
+		adtl.WriteString("ltxt")
+		binary.Write(&adtl, binary.LittleEndian, uint32(12))
+		binary.Write(&adtl, binary.LittleEndian, uint32(1)) // CuePointID
+		binary.Write(&adtl, binary.LittleEndian, uint32(5)) // SampleLength
+		adtl.WriteString("mark")                            // PurposeID
+
+		buf.WriteString("LIST")
+		binary.Write(&buf, binary.LittleEndian, uint32(adtl.Len()))
+		buf.Write(adtl.Bytes())
+
+		b := buf.Bytes()
+		binary.LittleEndian.PutUint32(b[4:8], uint32(len(b)-8))
+
+		pcm, err := parseWAV("adtl.wav", bytes.NewReader(b))
+		if err != nil {
+			t.Fatalf("parseWAV failed: %v", err)
+		}
+		if pcm.loopStart != 2 || pcm.loopSamples != 5 {
+			t.Fatalf("expected loopStart=2 loopSamples=5, got loopStart=%d loopSamples=%d", pcm.loopStart, pcm.loopSamples)
+		}
+	})
 }

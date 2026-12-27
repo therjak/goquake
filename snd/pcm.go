@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"log"
 	"math"
 
 	"goquake/filesystem"
@@ -165,9 +164,17 @@ func parseWAV(filename string, file wavReader) (*pcmSound, error) {
 		return nil, fmt.Errorf("file is not a RIFF wave file")
 	}
 
+	fileSize, err := file.Seek(0, io.SeekEnd)
+	if err != nil {
+		return nil, fmt.Errorf("failed to determine file size: %v", err)
+	}
+	nextChunkStart, err := file.Seek(12, io.SeekStart)
+	if err != nil {
+		return nil, fmt.Errorf("Seek error: %v", err)
+	}
+
 	chunks := []*chunk{}
-	nextChunkStart := int64(12)
-	for { // we have at least one chunk left to read
+	for nextChunkStart+8 <= fileSize {
 		c := &chunk{}
 		if err := binary.Read(file, binary.LittleEndian, &c.header); err != nil {
 			if err == io.EOF {
@@ -177,19 +184,25 @@ func parseWAV(filename string, file wavReader) (*pcmSound, error) {
 		}
 		nextChunkStart += 8
 		chunkSize := int64(c.Size)
+		if chunkSize > fileSize-nextChunkStart {
+			return nil, fmt.Errorf("chunk %q size %d exceeds remaining file size %d, %v", string(c.ID[:]), chunkSize, fileSize-nextChunkStart, filename)
+		}
+		c.Data = io.NewSectionReader(file, nextChunkStart, chunkSize)
+		chunks = append(chunks, c)
+
 		paddedSize := chunkSize
 		if paddedSize%2 != 0 {
 			// spec says chunks are WORD aligned (2,4,6,8,10,...) with 0 padding
 			// but 'size' does not include padding.
 			paddedSize++
 		}
-		c.Data = io.NewSectionReader(file, nextChunkStart, chunkSize)
-		var err error
-		nextChunkStart, err = file.Seek(paddedSize, io.SeekCurrent)
-		if err != nil {
+		nextChunkStart += paddedSize
+		if nextChunkStart >= fileSize {
+			break
+		}
+		if _, err := file.Seek(nextChunkStart, io.SeekStart); err != nil {
 			return nil, fmt.Errorf("Seek error: %v", err)
 		}
-		chunks = append(chunks, c)
 	}
 	output := &pcmSound{
 		name: filename,
@@ -234,12 +247,10 @@ func parseWAV(filename string, file wavReader) (*pcmSound, error) {
 	}
 	output.loopStart = math.MaxUint32
 
-	cueIdx := -1
-	for idx, c := range chunks {
+	gotData := false
+	for _, c := range chunks {
 		id := string(c.ID[:])
 		switch id {
-		default:
-			log.Printf("unknown chunk: %q", string(c.ID[:]))
 		case "fmt ":
 			// already parsed
 		case "data":
@@ -249,6 +260,7 @@ func parseWAV(filename string, file wavReader) (*pcmSound, error) {
 			}
 			output.data = data
 			output.dataSize = uint32(len(data))
+			gotData = true
 
 		case "cue ":
 			// off 0x00: 4byte 'cue '
@@ -262,7 +274,6 @@ func parseWAV(filename string, file wavReader) (*pcmSound, error) {
 			// off 0x0c: 4byte Chunk start
 			// off 0x10: 4byte Block start
 			// off 0x14: 4byte Sample Offset
-			cueIdx = idx
 			var numCuePoints uint32
 			if err := binary.Read(c.Data, binary.LittleEndian, &numCuePoints); err != nil {
 				return nil, fmt.Errorf("Invalid CuePoints: %v", err)
@@ -275,76 +286,72 @@ func parseWAV(filename string, file wavReader) (*pcmSound, error) {
 				BlockStart   uint32
 				SampleOffset uint32
 			}
-			if numCuePoints != 1 {
-				log.Printf("NumCuePoints != 1")
-			}
-			for i := uint32(0); i < numCuePoints; i++ {
+			if numCuePoints > 0 {
 				if err := binary.Read(c.Data, binary.LittleEndian, &cuePoint); err != nil {
 					return nil, fmt.Errorf("Invalid CuePoint: %v", err)
 				}
 				output.loopStart = cuePoint.SampleOffset
-				break
 			}
 		case "LIST":
-			if cueIdx+1 != idx {
-				// the original code expects this 'LIST' to follow the 'cue ' to be
-				// a valid 'mark' entry for the loopSample number
-				continue
-			}
 			// off 0x00: 4byte 'LIST'
 			// off 0x04: 4byte chunk data size
-			// off 0x08: 4byte list type id, probably 'adtl' but not directly checked
-			// off 0x0c: data, depending on list type id
-			// adtl data:
-			// off 0x00: 4byte sub chunk id
-			// off 0x04: 4byte size
-			// off 0x08: 4byte id of the relevant cue point
-			// off 0x0c: 4byte sample length
-			// off 0x10: 4byte purpose id
-			// purpose id = (chunk start + 28) should be 'mark'
-			// sample length = (chunk start + 24) is wanted nr as Uint32
-
-			// the first 8 bytes are still part of the chunk metadata, so just add
-			// the list type id length to adtl data
+			// off 0x08: 4byte list type id ('adtl' for associated data list)
+			// off 0x0c: subchunks
 			var listType [4]byte
 			if err := binary.Read(c.Data, binary.LittleEndian, &listType); err != nil {
-				return nil, fmt.Errorf("Invalid CuePoint: %v", err)
+				return nil, fmt.Errorf("Invalid LIST type: %v", err)
 			}
-			t := string(listType[:])
-			switch t {
-			default:
-				log.Printf("Wave file with LIST Type: %q", t)
-			case "adtl":
+			if string(listType[:]) != "adtl" {
+				continue
+			}
+			listSize := c.Data.Size()
+			subOff := int64(4)
+			for subOff+8 <= listSize {
+				if _, err := c.Data.Seek(subOff, io.SeekStart); err != nil {
+					return nil, fmt.Errorf("Invalid adtl seek: %v", err)
+				}
 				var adtlHeader header
 				if err := binary.Read(c.Data, binary.LittleEndian, &adtlHeader); err != nil {
 					return nil, fmt.Errorf("Invalid adtlHeader: %v", err)
 				}
-				if string(adtlHeader.ID[:]) != "ltxt" {
-					log.Printf("invalid adtl type %q", string(adtlHeader.ID[:]))
+				subOff += 8
+				subSize := int64(adtlHeader.Size)
+				if subSize > listSize-subOff {
 					break
 				}
-				var adtl struct {
-					CuePointID   [4]byte
-					SampleLength uint32
-					PurposeID    [4]byte
-					/*
-						A full ltxt would also have
-						County uint16
-						Language uint16
-						Dialect uint16
-						CodePage uint16
-						Text []byte
-						but we do not care about this data
-					*/
+				if string(adtlHeader.ID[:]) == "ltxt" && subSize >= 12 {
+					var adtl struct {
+						CuePointID   [4]byte
+						SampleLength uint32
+						PurposeID    [4]byte
+						/*
+							A full ltxt would also have
+							County uint16
+							Language uint16
+							Dialect uint16
+							CodePage uint16
+							Text []byte
+							but we do not care about this data
+						*/
+					}
+					if err := binary.Read(c.Data, binary.LittleEndian, &adtl); err != nil {
+						return nil, fmt.Errorf("Invalid adtl: %v", err)
+					}
+					if string(adtl.PurposeID[:]) == "mark" {
+						output.loopSamples = adtl.SampleLength
+						break
+					}
 				}
-				if err := binary.Read(c.Data, binary.LittleEndian, &adtl); err != nil {
-					return nil, fmt.Errorf("Invalid adtl: %v", err)
+				paddedSubSize := subSize
+				if paddedSubSize%2 != 0 {
+					paddedSubSize++
 				}
-				if string(adtl.PurposeID[:]) == "mark" {
-					output.loopSamples = adtl.SampleLength
-				}
+				subOff += paddedSubSize
 			}
 		}
+	}
+	if !gotData {
+		return nil, fmt.Errorf("missing data chunk: %v", filename)
 	}
 	return output, nil
 }
