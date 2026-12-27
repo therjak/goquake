@@ -32,24 +32,29 @@ func (a *aSounds) add(p *playingSound) {
 		a.ambient = append(a.ambient, p)
 		return
 	}
+	ch := p.entchannel & 7
 	c, ok := a.sounds[p.entnum]
 	if !ok {
 		c = channel{}
 	}
-	c[p.entchannel] = p
+	c[ch] = p
 	a.sounds[p.entnum] = c
 }
 
 func (a *aSounds) stop(entnum, entchannel int) {
+	if entchannel < 0 {
+		return
+	}
+	ch := entchannel & 7
 	c, ok := a.sounds[entnum]
 	if !ok {
 		return
 	}
-	ps := c[entchannel]
+	ps := c[ch]
 	if ps != nil {
 		ps.stop()
 	}
-	c[entchannel] = nil
+	c[ch] = nil
 	a.sounds[entnum] = c
 }
 
