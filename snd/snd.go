@@ -83,8 +83,6 @@ func (s *SndSys) startSound(start Start) {
 	ps.spatialize(s.listener.ID, s.listener.Origin, s.listener.Right) // update panning
 	activeSounds.add(ps)
 	speaker.Play(ps)
-
-	// TODO: how/when to remove sounds from activeSounds?
 }
 
 func newSoundStreamer(pres *pcmSound, forceLoop bool) (beep.Streamer, error) {
