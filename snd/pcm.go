@@ -168,13 +168,17 @@ func parseWAV(filename string, file wavReader) (*pcmSound, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to determine file size: %v", err)
 	}
+	riffEnd := fileSize
+	if wh.Size >= 4 {
+		riffEnd = min(fileSize, 8+int64(wh.Size))
+	}
 	nextChunkStart, err := file.Seek(12, io.SeekStart)
 	if err != nil {
 		return nil, fmt.Errorf("Seek error: %v", err)
 	}
 
 	chunks := []*chunk{}
-	for nextChunkStart+8 <= fileSize {
+	for nextChunkStart+8 <= riffEnd {
 		c := &chunk{}
 		if err := binary.Read(file, binary.LittleEndian, &c.header); err != nil {
 			if err == io.EOF {
@@ -184,8 +188,8 @@ func parseWAV(filename string, file wavReader) (*pcmSound, error) {
 		}
 		nextChunkStart += 8
 		chunkSize := int64(c.Size)
-		if chunkSize > fileSize-nextChunkStart {
-			return nil, fmt.Errorf("chunk %q size %d exceeds remaining file size %d, %v", string(c.ID[:]), chunkSize, fileSize-nextChunkStart, filename)
+		if chunkSize > riffEnd-nextChunkStart {
+			return nil, fmt.Errorf("chunk %q size %d exceeds remaining RIFF size %d, %v", string(c.ID[:]), chunkSize, riffEnd-nextChunkStart, filename)
 		}
 		c.Data = io.NewSectionReader(file, nextChunkStart, chunkSize)
 		chunks = append(chunks, c)
@@ -197,7 +201,7 @@ func parseWAV(filename string, file wavReader) (*pcmSound, error) {
 			paddedSize++
 		}
 		nextChunkStart += paddedSize
-		if nextChunkStart >= fileSize {
+		if nextChunkStart >= riffEnd {
 			break
 		}
 		if _, err := file.Seek(nextChunkStart, io.SeekStart); err != nil {
