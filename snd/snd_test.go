@@ -391,3 +391,45 @@ func TestSndSysStartSoundOutOfRangeOneShot(t *testing.T) {
 			autoPrev.isDone(), autoPrev.inMixer, len(s.activeSounds.auto), mixer.len())
 	}
 }
+
+func TestSndSysStartSoundClampsMasterVolume(t *testing.T) {
+	cases := []struct {
+		name string
+		in   float32
+		want float64
+	}{
+		{"negative", -0.5, 0},
+		{"NaN", float32(math.NaN()), 0},
+		{"normal", 0.5, 0.5},
+		{"above one", 2.5, 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mixer := newSoundMixer()
+			cacheID := uuid.New()
+			s := &SndSys{
+				mixer:        mixer,
+				activeSounds: newASoundsWithMixer(mixer),
+				cache: map[uuid.UUID][]*pcmSound{
+					cacheID: {makeTestPCM(16, math.MaxUint32, 0)},
+				},
+			}
+			// Use local channel (< 0) so even 0-volume sounds are added to the mixer.
+			s.startSound(Start{
+				entityNum:  Local,
+				entityChan: -1,
+				cache:      cacheID,
+				sfx:        0,
+				volume:     tc.in,
+			})
+			if mixer.len() != 1 {
+				t.Fatalf("expected 1 sound in mixer, got %d", mixer.len())
+			}
+			got := mixer.streams[0].masterVolume
+			if got != tc.want {
+				t.Fatalf("masterVolume for input %v: got %v, want %v", tc.in, got, tc.want)
+			}
+		})
+	}
+}

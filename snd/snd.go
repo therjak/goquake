@@ -71,7 +71,7 @@ func (s *SndSys) startSound(start Start) {
 	}
 
 	ps := &playingSound{
-		masterVolume:       float64(start.volume),
+		masterVolume:       clamp01(float64(start.volume)),
 		origin:             start.origin,
 		entnum:             start.entityNum,
 		entchannel:         start.entityChan,
