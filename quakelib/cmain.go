@@ -143,6 +143,9 @@ func CallCMain() error {
 		}
 	}
 
+	svTODO.Start()
+	defer svTODO.Stop()
+
 	r := newRunner(cmdl.Dedicated())
 	return r.run()
 }
@@ -253,6 +256,7 @@ func handleFrameError(err error) {
 	screen.EndLoadingPlaque() // reenable screen updates
 	pendingLocalConnect = false
 	drainSpawnEvents()
+	drainServerErrors()
 
 	slog.Error("Host error", slog.Any("err", err))
 	conlog.Printf("Host_Error: %v\n", err)
@@ -289,10 +293,6 @@ func executeFrame() error {
 	if !host.UpdateTime(timeUp) {
 		return nil // don't run too fast, or packets will flood out
 	}
-	if !svTODO.UpdateTime(timeUp) {
-		// keep the server time in sync
-		return nil
-	}
 
 	// get new key events
 	if !cmdl.Dedicated() {
@@ -306,21 +306,12 @@ func executeFrame() error {
 		return err
 	}
 
-	// if running the server locally, make intentions now
-	if svTODO.Active() {
-		if err := CL_SendCmd(); err != nil {
-			return err
-		}
-	}
-
-	// server operations
-
 	// check for commands typed to the host
 	if cmdl.Dedicated() {
 		hostGetConsoleCommands()
 	}
 
-	if err := svTODO.ServerFrame(); err != nil {
+	if err, ok := svTODO.PollError(); ok {
 		return err
 	}
 	if err := completePendingLocalConnect(); err != nil {
@@ -329,12 +320,8 @@ func executeFrame() error {
 
 	// client operations
 
-	// if running the server remotely, send intentions now after
-	// the incoming messages have been read
-	if !svTODO.Active() {
-		if err := CL_SendCmd(); err != nil {
-			return err
-		}
+	if err := CL_SendCmd(); err != nil {
+		return err
 	}
 
 	// fetch results from server
@@ -393,6 +380,14 @@ func executeFrame() error {
 func drainSpawnEvents() {
 	for {
 		if _, ok := svTODO.PollSpawnEvent(); !ok {
+			return
+		}
+	}
+}
+
+func drainServerErrors() {
+	for {
+		if _, ok := svTODO.PollError(); !ok {
 			return
 		}
 	}
@@ -468,6 +463,7 @@ func shutdown() {
 			log.Print(err.Error())
 		}
 	}
+	svTODO.Stop()
 	net.Shutdown()
 	if !cmdl.Dedicated() {
 		if console.initialized {
