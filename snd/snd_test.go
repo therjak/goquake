@@ -91,6 +91,29 @@ func TestSndSysConcurrentShutdown(t *testing.T) {
 	wg.Wait()
 }
 
+func TestSndSysConcurrentInstancesIsolated(t *testing.T) {
+	stop1 := make(chan struct{})
+	stop2 := make(chan struct{})
+	sys1 := newSndSys(stop1)
+	sys2 := newSndSys(stop2)
+	defer sys1.Shutdown()
+	defer sys2.Shutdown()
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	runOps := func(sys *SndSys) {
+		defer wg.Done()
+		for i := range 100 {
+			sys.Update(1, vec.Vec3{float32(i), 0, 0}, vec.Vec3{0, 1, 0})
+			sys.Stop(1, 1)
+			sys.StopAll()
+		}
+	}
+	go runOps(sys1)
+	go runOps(sys2)
+	wg.Wait()
+}
+
 func makeTestPCM(numSamples int, loopStart, loopSamples uint32) *pcmSound {
 	data := make([]byte, numSamples)
 	for i := range data {
