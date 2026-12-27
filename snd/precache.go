@@ -2,6 +2,7 @@ package snd
 
 import (
 	"runtime"
+	"slices"
 	"uuid"
 
 	"goquake/math/vec"
@@ -23,7 +24,7 @@ func (sys *SndSys) NewPrecache(snds ...Sound) *SoundPrecache {
 	select {
 	case sys.addCache <- cacheRequest{
 		id:   s.id,
-		snds: snds,
+		snds: slices.Clone(snds),
 	}:
 	case <-sys.done:
 		return nil
