@@ -55,6 +55,23 @@ func (a *aSounds) stop(entnum, entchannel int) {
 		return
 	}
 	ch := entchannel & 7
+	if entnum == 0 {
+		n := 0
+		for _, s := range a.ambient {
+			if s == nil {
+				continue
+			}
+			if s.entchannel&7 == ch {
+				s.stop()
+				continue
+			}
+			a.ambient[n] = s
+			n++
+		}
+		clear(a.ambient[n:])
+		a.ambient = a.ambient[:n]
+		return
+	}
 	if ch == 0 {
 		n := 0
 		for _, s := range a.auto {
