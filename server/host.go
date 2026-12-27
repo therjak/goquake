@@ -32,6 +32,7 @@ func (s *Server) HostInit() {
 	}
 
 	svs.maxClientsLimit = max(svs.maxClients, 4)
+	s.updateStatusSnapshot()
 	CreateSVClients()
 	if svs.maxClients > 1 {
 		s.cvars.deathMatch.SetByString("1")
@@ -102,10 +103,13 @@ func (s *Server) FlushCommands() error {
 }
 
 func (s *Server) ServerFrame() error {
+	// keep the random time dependent
+	s.rand.NewSeed(uint32(time.Now().UnixNano()))
+
 	if err := s.FlushCommands(); err != nil {
 		return err
 	}
-	if !s.active {
+	if !s.active.Load() {
 		return nil
 	}
 

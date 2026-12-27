@@ -37,7 +37,7 @@ func portCmd(a cbuf.Arguments) error {
 		net.SetPort(arg)
 		if svTODO.Listening() {
 			// Force a change to the new port
-			svTODO.Listen()
+			svTODO.EnqueueCommand("listen 1")
 		}
 	}
 	return nil

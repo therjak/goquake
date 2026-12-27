@@ -89,7 +89,7 @@ func (s *Server) changelevelCmd(a cbuf.Arguments) error {
 		conlog.Printf("changelevel <levelname> : continue game on a new level\n")
 		return nil
 	}
-	if !s.active {
+	if !s.active.Load() {
 		conlog.Printf("Only the server may changelevel\n")
 		return nil
 	}
@@ -108,7 +108,7 @@ func (s *Server) restartCmd(_ cbuf.Arguments) error {
 func (s *Server) mapCmd(a cbuf.Arguments) error {
 	args := a.Args()[1:]
 	if len(args) == 0 {
-		if s.active {
+		if s.active.Load() {
 			conlog.Printf("Current map: %s\n", s.name)
 		} else {
 			conlog.Printf("Server not active\n")
@@ -210,7 +210,7 @@ func (s *Server) svProtocolCmd(a cbuf.Arguments) error {
 				protocol.NetQuake, protocol.FitzQuake, protocol.RMQ)
 			return nil
 		}
-		if s.active {
+		if s.active.Load() {
 			conlog.Printf("changes will not take effect until the next level load.\n")
 		}
 	}
