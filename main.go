@@ -10,6 +10,7 @@ import (
 	"goquake/quakelib"
 	"goquake/version"
 
+	"github.com/gopxl/mainthread/v2"
 	"github.com/veandco/go-sdl2/sdl"
 
 	// register the model loaders
@@ -21,6 +22,11 @@ import (
 var cpuprofile = flag.String("cpuprofile", "", "write cpu profile to file")
 
 func main() {
+	mainthread.CallQueueCap = 1024
+	mainthread.Run(run)
+}
+
+func run() {
 	flag.Parse()
 	if *cpuprofile != "" {
 		f, err := os.Create(*cpuprofile)
@@ -30,13 +36,15 @@ func main() {
 		pprof.StartCPUProfile(f)
 		defer pprof.StopCPUProfile()
 	}
-	v := sdl.Version{}
-	sdl.GetVersion(&v)
-	log.Printf("Found SDL version %d.%d.%d\n", v.Major, v.Minor, v.Patch)
-	if err := sdl.Init(0); err != nil {
+	var v sdl.Version
+	if err := mainthread.CallErr(func() error {
+		sdl.GetVersion(&v)
+		return sdl.Init(0)
+	}); err != nil {
 		log.Fatal(err)
 	}
-	defer sdl.Quit()
+	defer mainthread.Call(sdl.Quit)
+	log.Printf("Found SDL version %d.%d.%d\n", v.Major, v.Minor, v.Patch)
 
 	log.Printf("GoQuake %1.2f.%d\n", version.Base, version.Patch)
 
