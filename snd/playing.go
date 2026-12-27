@@ -62,7 +62,7 @@ func (s *playingSound) isAudible() bool {
 
 func (s *playingSound) spatialize(listener int, listenerPos, listenerRight vec.Vec3) {
 	var left, right float64
-	if listener == s.entnum || s.entchannel < 0 {
+	if (s.entnum > 0 && listener == s.entnum) || s.entchannel < 0 {
 		right = 1
 		left = 1
 	} else {

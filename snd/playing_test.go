@@ -116,6 +116,19 @@ func TestPlayingSoundSpatializeLocalAndClient(t *testing.T) {
 		}
 	})
 
+	t.Run("ambient entity 0 sound is spatialized even when listener ID is 0", func(t *testing.T) {
+		ps := &playingSound{
+			entnum:             0,
+			entchannel:         0,
+			origin:             vec.Vec3{0, 2000, 0},
+			distanceMultiplier: 1.0 / clipDistance,
+		}
+		ps.spatialize(0, listenerPos, listenerRight)
+		if ps.left != 0 || ps.right != 0 {
+			t.Fatalf("expected distant ambient sound (0, 0) when listener ID is 0, got (%v, %v)", ps.left, ps.right)
+		}
+	})
+
 	t.Run("sound at exact listener origin does not produce NaN", func(t *testing.T) {
 		ps := &playingSound{
 			sound:              constStreamer{},
