@@ -32,10 +32,6 @@ var (
 	defaultSounds *qsnd.SoundPrecache
 )
 
-const (
-	loopingSound = true
-)
-
 type lSound int
 
 const (

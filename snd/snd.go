@@ -18,14 +18,7 @@ import (
 const (
 	clipDistance      = 1000.0
 	desiredSampleRate = 11025
-	desiredBitdepth   = 16
-	desiredChannelNum = 2
 	resampleQuality   = 3
-)
-
-var (
-	mustSampleRate = desiredSampleRate
-	mustChannelNum = desiredChannelNum
 )
 
 const Local = -1

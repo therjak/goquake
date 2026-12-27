@@ -31,13 +31,11 @@ type playingSound struct {
 	looping            bool
 	inMixer            bool // owned by SndSys.run / aSounds
 	done               bool // if done it must no longer be updated
-	paused             bool
 }
 
 func (s *playingSound) stop() {
 	s.mu.Lock()
 	s.done = true
-	s.paused = true
 	s.sound = nil
 	s.mu.Unlock()
 }
@@ -97,17 +95,12 @@ func clamp01(v float64) float64 {
 func (s *playingSound) Stream(samples [][2]float64) (int, bool) {
 	s.mu.Lock()
 	snd := s.sound
-	paused := s.paused
 	left := s.left
 	right := s.right
 	s.mu.Unlock()
 
 	if snd == nil {
 		return 0, false
-	}
-	if paused {
-		clear(samples)
-		return len(samples), true
 	}
 	n, ok := snd.Stream(samples)
 	if !ok {

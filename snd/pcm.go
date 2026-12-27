@@ -22,15 +22,10 @@ type pcmSound struct {
 	loopStart     uint32 // in samples, length/bitrate
 	loopSamples   uint32
 	sampleRate    uint32
-	byteRate      uint32
 	bytesPerFrame uint16
 	bitsPerSample uint16
 	data          []byte
 	dataSize      uint32
-}
-
-func (p *pcmSound) Name() string {
-	return p.name
 }
 
 type sound struct {
@@ -242,7 +237,6 @@ func parseWAV(filename string, file wavReader) (*pcmSound, error) {
 			}
 			output.numChans = f.ChannelNum
 			output.sampleRate = f.SampleRate
-			output.byteRate = f.ByteRate
 			output.bytesPerFrame = f.BytesPerFrame
 			output.bitsPerSample = f.BitsPerSample
 			gotFMT += 1
