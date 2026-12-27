@@ -50,7 +50,7 @@ func (s *playingSound) isDone() bool {
 
 func (s *playingSound) spatialize(listener int, listenerPos, listenerRight vec.Vec3) {
 	var left, right float64
-	if listener == s.entnum || s.entnum == -1 {
+	if listener == s.entnum || s.entchannel < 0 {
 		right = 1
 		left = 1
 	} else {
