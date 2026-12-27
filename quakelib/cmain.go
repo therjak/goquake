@@ -25,6 +25,8 @@ import (
 	"goquake/server"
 	"goquake/wad"
 	"goquake/window"
+
+	"github.com/gopxl/mainthread/v2"
 )
 
 var (
@@ -104,21 +106,26 @@ func CallCMain() error {
 		// ExtraMaps_Init();
 		// Modlist_Init();
 		// DemoList_Init();
-		if err := videoInit(); err != nil {
+		if err := mainthread.CallErr(func() error {
+			if err := videoInit(); err != nil {
+				return err
+			}
+			if err := shaderInit(); err != nil {
+				return err
+			}
+			textureManagerInit()
+			if err := drawInit(); err != nil {
+				return err
+			}
+			screen.initialized = true
+			particlesInit()
+			setClearColor(cvars.RClearColor)
+			statusbar.LoadPictures()
+			return nil
+		}); err != nil {
 			return err
 		}
-		if err := shaderInit(); err != nil {
-			return err
-		}
-		textureManagerInit()
-		if err := drawInit(); err != nil {
-			return err
-		}
-		screen.initialized = true
-		particlesInit()
-		setClearColor(cvars.RClearColor)
 		soundInit(stop)
-		statusbar.LoadPictures()
 		clientInit()
 	}
 
@@ -183,17 +190,27 @@ func init() {
 	quitChan = make(chan bool, 2)
 }
 
+type windowState struct {
+	focused   bool
+	minimized bool
+}
+
 func runWindow() {
+	st := mainthread.CallVal(func() windowState {
+		minimized := window.Minimized()
+		window.SetSkipUpdates(minimized)
+		return windowState{
+			focused:   window.InputFocus(),
+			minimized: minimized,
+		}
+	})
 	// If we have no input focus at all, sleep a bit
-	if !window.InputFocus() || cl.paused {
+	if !st.focused || cl.paused {
 		time.Sleep(16 * time.Millisecond)
 	}
 	// If we're minimised, sleep a bit more
-	if window.Minimized() {
-		window.SetSkipUpdates(true)
+	if st.minimized {
 		time.Sleep(32 * time.Millisecond)
-	} else {
-		window.SetSkipUpdates(false)
 	}
 }
 
@@ -249,7 +266,10 @@ func (r *runner) run() error {
 }
 
 func (r *runner) frame() error {
-	return executeFrame()
+	if r.dedicated {
+		return executeFrame()
+	}
+	return mainthread.CallErr(executeFrame)
 }
 
 func handleFrameError(err error) {
