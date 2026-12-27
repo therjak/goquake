@@ -147,6 +147,21 @@ func TestParseWAVValidationAndOddDataChunk(t *testing.T) {
 		}
 	})
 
+	t.Run("ignores trailing non-RIFF data after RIFF size", func(t *testing.T) {
+		wav := buildWAV(1, 8, 1, 11025, []byte{10, 20, 30, 40})
+		// Append a 128-byte ID3v1-like trailer after the RIFF chunk.
+		trailer := make([]byte, 128)
+		copy(trailer, "TAGTitle")
+		wav = append(wav, trailer...)
+		pcm, err := parseWAV("id3_trailer.wav", bytes.NewReader(wav))
+		if err != nil {
+			t.Fatalf("parseWAV failed with trailing non-RIFF data: %v", err)
+		}
+		if len(pcm.data) != 4 {
+			t.Fatalf("expected 4 data bytes, got %d", len(pcm.data))
+		}
+	})
+
 	t.Run("rejects missing data chunk", func(t *testing.T) {
 		var buf bytes.Buffer
 		buf.WriteString("RIFF")
