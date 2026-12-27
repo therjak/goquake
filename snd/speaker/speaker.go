@@ -84,12 +84,18 @@ func Close() {
 
 // Volume returns the current volume [0-1].
 func Volume() float64 {
+	if player == nil {
+		return 0
+	}
 	return player.Volume()
 }
 
 // SetVolume sets the volume.
 // volume must be in between 0 and 1. SetVolume panics otherwise.
 func SetVolume(volume float64) {
+	if player == nil {
+		return
+	}
 	player.SetVolume(volume)
 }
 
@@ -137,6 +143,9 @@ func PlayAndWait(s ...beep.Streamer) {
 // This function is intended to save resources when no audio is playing.
 // To suspend individual streams, use the beep.Ctrl.
 func Suspend() error {
+	if context == nil {
+		return nil
+	}
 	err := context.Suspend()
 	if err != nil {
 		return fmt.Errorf("failed to suspend the speaker: %w", err)
@@ -146,6 +155,9 @@ func Suspend() error {
 
 // Resume resumes the entire audio play, which was suspended by Suspend.
 func Resume() error {
+	if context == nil {
+		return nil
+	}
 	err := context.Resume()
 	if err != nil {
 		return fmt.Errorf("failed to resume the speaker: %w", err)

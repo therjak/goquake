@@ -43,9 +43,7 @@ func chunkSize() int {
 
 func initSound() error {
 	sr := beep.SampleRate(desiredSampleRate)
-	speaker.Init(sr, chunkSize())
-
-	return nil
+	return speaker.Init(sr, chunkSize())
 }
 
 func (s *SndSys) startSound(start Start) {
