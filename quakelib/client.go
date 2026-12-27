@@ -1907,6 +1907,10 @@ func (c *Client) ClearState() error {
 	clearLightStyles()
 	clearBeams()
 	clearEntityFragments()
+	ModClearAllGo()
+	clear(playerTextures)
+	textureManager.ClearBindings()
+	textureManager.PruneActiveTextures()
 	cls.outProto.Reset()
 	c.clearDLights()
 
