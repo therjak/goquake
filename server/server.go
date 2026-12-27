@@ -142,6 +142,11 @@ type Server struct {
 	cmdNotify       chan struct{}
 	tickRateChanged chan struct{}
 	errCh           chan error
+	running         atomic.Bool
+	runMu           sync.Mutex
+	stopCh          chan struct{}
+	doneCh          chan struct{}
+	ctrlCh          chan func()
 	profile         *frameProfile
 }
 
@@ -376,10 +381,6 @@ func (s *Server) initCallbacks() {
 		s.updateConfigSnapshot()
 	})
 
-	const (
-		minTickRate float32 = 10
-		maxTickRate float32 = 1000
-	)
 	s.cvars.tickRate.SetCallback(func(cv *cvar.Cvar) {
 		v := math.Clamp(minTickRate, cv.Value(), maxTickRate)
 		if cv.Value() != v {
@@ -1446,6 +1447,10 @@ func (s *Server) spawnServer(mapName string) error {
 
 // This only happens at the end of a game, not between levels
 func (s *Server) Shutdown() error {
+	return s.doSync(s.shutdown)
+}
+
+func (s *Server) shutdown() error {
 	s.clearCommands()
 	s.cbuf.Clear()
 	s.clearSpawnEvents()
