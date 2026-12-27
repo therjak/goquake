@@ -8,8 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"goquake/math"
-
 	"github.com/ebitengine/oto/v3"
 	"github.com/gopxl/beep/v2"
 )
@@ -231,7 +229,15 @@ func (s *sampleReader) Read(buf []byte) (n int, err error) {
 	for i := range s.buf[:ns] {
 		for c := range s.buf[i] {
 			val := s.buf[i][c]
-			val = math.Clamp(-1, val, 1)
+			if !(val >= -1) {
+				if val < -1 {
+					val = -1
+				} else {
+					val = 0
+				}
+			} else if val > 1 {
+				val = 1
+			}
 			valInt16 := int16(val * (1<<15 - 1))
 			low := byte(valInt16)
 			high := byte(valInt16 >> 8)

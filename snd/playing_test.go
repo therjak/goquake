@@ -115,4 +115,29 @@ func TestPlayingSoundSpatializeLocalAndClient(t *testing.T) {
 			t.Fatalf("expected listener entity sound (1, 1), got (%v, %v)", ps.left, ps.right)
 		}
 	})
+
+	t.Run("sound at exact listener origin does not produce NaN", func(t *testing.T) {
+		ps := &playingSound{
+			sound:              constStreamer{},
+			entnum:             2,
+			entchannel:         1,
+			masterVolume:       1.0,
+			origin:             listenerPos,
+			distanceMultiplier: 1.0 / clipDistance,
+		}
+		ps.spatialize(listenerID, listenerPos, listenerRight)
+		if ps.left != 1 || ps.right != 1 {
+			t.Fatalf("expected (1, 1) at listener origin, got (%v, %v)", ps.left, ps.right)
+		}
+		buf := make([][2]float64, 4)
+		n, ok := ps.Stream(buf)
+		if n != 4 || !ok {
+			t.Fatalf("expected (4, true), got (%d, %v)", n, ok)
+		}
+		for i, sample := range buf {
+			if sample[0] != 0.5 || sample[1] != 0.5 {
+				t.Fatalf("sample %d: expected (0.5, 0.5), got %v", i, sample)
+			}
+		}
+	})
 }
