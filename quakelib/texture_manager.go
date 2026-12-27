@@ -7,6 +7,7 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"weak"
 
 	"goquake/cbuf"
 	"goquake/conlog"
@@ -56,7 +57,7 @@ func init() {
 
 type texMgr struct {
 	currentTexture      [16]*texture.Texture
-	activeTextures      map[*texture.Texture]bool
+	activeTextures      map[weak.Pointer[texture.Texture]]struct{}
 	glModeIndex         int
 	currentTarget       uint32
 	maxAnisotropy       float32
@@ -72,7 +73,7 @@ var (
 	textureManager = texMgr{
 		currentTarget:  gl.TEXTURE0,
 		glModeIndex:    len(glModes) - 1,
-		activeTextures: make(map[*texture.Texture]bool),
+		activeTextures: make(map[weak.Pointer[texture.Texture]]struct{}),
 		maxAnisotropy:  1,
 	}
 	nullTexture *texture.Texture
@@ -217,7 +218,9 @@ func (tm *texMgr) FreeTexture(t *texture.Texture) {
 		return
 	}
 
-	delete(tm.activeTextures, t)
+	if t != nil {
+		delete(tm.activeTextures, weak.Make(t))
+	}
 	tm.deleteTexture(t)
 }
 
@@ -284,24 +287,39 @@ func (tm *texMgr) BindUnit(t *texture.Texture, target uint32) {
 	}
 }
 
-func (tm *texMgr) DeleteTextureObjects() {
-	// This only discards all opengl objects. They get recreated
-	// in TexMgrReloadImages
-	for k, v := range tm.activeTextures {
-		if v {
-			tm.deleteTexture(k)
+func (tm *texMgr) forEachActive(fn func(*texture.Texture)) {
+	for wp := range tm.activeTextures {
+		t := wp.Value()
+		if t == nil {
+			delete(tm.activeTextures, wp)
+			continue
+		}
+		fn(t)
+	}
+}
+
+func (tm *texMgr) PruneActiveTextures() {
+	for wp := range tm.activeTextures {
+		if wp.Value() == nil {
+			delete(tm.activeTextures, wp)
 		}
 	}
 }
 
+func (tm *texMgr) DeleteTextureObjects() {
+	// This only discards all opengl objects. They get recreated
+	// in TexMgrReloadImages
+	tm.forEachActive(func(t *texture.Texture) {
+		tm.deleteTexture(t)
+	})
+}
+
 func (tm *texMgr) reloadNoBrightImages() {
-	for k, v := range tm.activeTextures {
-		if v {
-			if k.Flags(texture.TexPrefNoBright) {
-				tm.ReloadImage(k)
-			}
+	tm.forEachActive(func(t *texture.Texture) {
+		if t.Flags(texture.TexPrefNoBright) {
+			tm.ReloadImage(t)
 		}
-	}
+	})
 }
 
 var inReloadImages = false
@@ -311,11 +329,9 @@ func (tm *texMgr) ReloadImages() {
 
 	// Workaround for some recursion
 	inReloadImages = true
-	for k, v := range tm.activeTextures {
-		if v {
-			tm.ReloadImage(k)
-		}
-	}
+	tm.forEachActive(func(t *texture.Texture) {
+		tm.ReloadImage(t)
+	})
 	inReloadImages = false
 }
 
@@ -400,17 +416,15 @@ func (tm *texMgr) anisotropyCallback(cv *cvar.Cvar) {
 	case val > tm.maxAnisotropy:
 		cv.SetValue(tm.maxAnisotropy)
 	default:
-		for k, v := range tm.activeTextures {
-			if v {
-				if k.Flags(texture.TexPrefMipMap) {
-					tm.BindUnit(k, gl.TEXTURE0)
-					m := glModes[tm.glModeIndex]
-					gl.TexParameterf(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, m.magfilter)
-					gl.TexParameterf(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, m.magfilter)
-					gl.TexParameterf(gl.TEXTURE_2D, gl.TEXTURE_MAX_ANISOTROPY, val)
-				}
+		tm.forEachActive(func(t *texture.Texture) {
+			if t.Flags(texture.TexPrefMipMap) {
+				tm.BindUnit(t, gl.TEXTURE0)
+				m := glModes[tm.glModeIndex]
+				gl.TexParameterf(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, m.magfilter)
+				gl.TexParameterf(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, m.magfilter)
+				gl.TexParameterf(gl.TEXTURE_2D, gl.TEXTURE_MAX_ANISOTROPY, val)
 			}
-		}
+		})
 	}
 }
 
@@ -421,11 +435,9 @@ func (tm *texMgr) textureModeCallback(cv *cvar.Cvar) {
 			if tm.glModeIndex != i {
 				tm.glModeIndex = i
 			}
-			for k, v := range tm.activeTextures {
-				if v {
-					tm.SetFilterModes(k, gl.TEXTURE0)
-				}
-			}
+			tm.forEachActive(func(t *texture.Texture) {
+				tm.SetFilterModes(t, gl.TEXTURE0)
+			})
 			statusbar.MarkChanged()
 			// TODO: WarpImages need a redraw too?
 			return
@@ -455,7 +467,10 @@ func (tm *texMgr) ClearBindings() {
 }
 
 func (tm *texMgr) addActiveTexture(t *texture.Texture) {
-	tm.activeTextures[t] = true
+	if t == nil {
+		return
+	}
+	tm.activeTextures[weak.Make(t)] = struct{}{}
 }
 
 func (tm *texMgr) logTextures() {
@@ -471,11 +486,9 @@ func (tm *texMgr) FrameUsage() float32 {
 
 func (tm *texMgr) getTextureUsage() (int, float32) {
 	texels := 0
-	for k, v := range tm.activeTextures {
-		if v {
-			texels += k.Texels()
-		}
-	}
+	tm.forEachActive(func(t *texture.Texture) {
+		texels += t.Texels()
+	})
 	mb := float32(texels) * (24 / 8) / (1000 * 1000)
 	return texels, mb
 }
