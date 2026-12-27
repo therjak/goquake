@@ -128,7 +128,6 @@ func makeTestPCM(numSamples int, loopStart, loopSamples uint32) *pcmSound {
 		loopStart:     loopStart,
 		loopSamples:   loopSamples,
 		sampleRate:    desiredSampleRate,
-		byteRate:      desiredSampleRate,
 		bytesPerFrame: 1,
 		bitsPerSample: 8,
 		data:          data,
