@@ -5,7 +5,6 @@ package snd
 import (
 	"sync"
 
-	"goquake/math"
 	"goquake/math/vec"
 
 	"github.com/gopxl/beep/v2"
@@ -55,19 +54,31 @@ func (s *playingSound) spatialize(listener int, listenerPos, listenerRight vec.V
 		left = 1
 	} else {
 		v := vec.Sub(s.origin, listenerPos)
-		dist := v.Length() * s.distanceMultiplier
-		v = v.Normalize()
-		dot := vec.Dot(listenerRight, v)
-		dist = 1.0 - dist
+		length := v.Length()
+		var dot float32
+		if length > 0 {
+			dot = vec.Dot(listenerRight, vec.Scale(1/length, v))
+		}
+		dist := 1.0 - length*s.distanceMultiplier
 		lscale := (1.0 - dot) * dist
 		rscale := (1.0 + dot) * dist
-		left = math.Clamp(0, float64(lscale), 1)
-		right = math.Clamp(0, float64(rscale), 1)
+		left = clamp01(float64(lscale))
+		right = clamp01(float64(rscale))
 	}
 	s.mu.Lock()
 	s.left = left
 	s.right = right
 	s.mu.Unlock()
+}
+
+func clamp01(v float64) float64 {
+	if !(v >= 0) {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
 }
 
 func (s *playingSound) Stream(samples [][2]float64) (int, bool) {
