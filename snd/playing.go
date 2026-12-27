@@ -3,6 +3,8 @@
 package snd
 
 import (
+	"sync"
+
 	"goquake/math"
 	"goquake/math/vec"
 
@@ -10,6 +12,7 @@ import (
 )
 
 type playingSound struct {
+	mu         sync.Mutex
 	sound      beep.Streamer
 	entchannel int // entchannel
 	// TODO:
@@ -30,10 +33,18 @@ type playingSound struct {
 	paused             bool
 }
 
+func (s *playingSound) stop() {
+	s.mu.Lock()
+	s.paused = true
+	s.sound = nil
+	s.mu.Unlock()
+}
+
 func (s *playingSound) spatialize(listener int, listenerPos, listenerRight vec.Vec3) {
+	var left, right float64
 	if listener == s.entnum || s.entnum == -1 {
-		s.right = 1
-		s.left = 1
+		right = 1
+		left = 1
 	} else {
 		v := vec.Sub(s.origin, listenerPos)
 		dist := v.Length() * s.distanceMultiplier
@@ -42,30 +53,45 @@ func (s *playingSound) spatialize(listener int, listenerPos, listenerRight vec.V
 		dist = 1.0 - dist
 		lscale := (1.0 - dot) * dist
 		rscale := (1.0 + dot) * dist
-		s.left = math.Clamp(0, float64(lscale), 1)
-		s.right = math.Clamp(0, float64(rscale), 1)
+		left = math.Clamp(0, float64(lscale), 1)
+		right = math.Clamp(0, float64(rscale), 1)
 	}
+	s.mu.Lock()
+	s.left = left
+	s.right = right
+	s.mu.Unlock()
 }
 
 func (s *playingSound) Stream(samples [][2]float64) (int, bool) {
-	if s.sound == nil {
+	s.mu.Lock()
+	snd := s.sound
+	paused := s.paused
+	left := s.left
+	right := s.right
+	s.mu.Unlock()
+
+	if snd == nil {
 		return 0, false
 	}
-	if s.paused {
+	if paused {
 		clear(samples)
 		return len(samples), true
 	}
-	n, ok := s.sound.Stream(samples)
+	n, ok := snd.Stream(samples)
 	for i := range samples[:n] {
-		samples[i][0] *= s.left * s.masterVolume
-		samples[i][1] *= s.right * s.masterVolume
+		samples[i][0] *= left * s.masterVolume
+		samples[i][1] *= right * s.masterVolume
 	}
 	return n, ok
 }
 
 func (s *playingSound) Err() error {
-	if s.sound == nil {
+	s.mu.Lock()
+	snd := s.sound
+	s.mu.Unlock()
+
+	if snd == nil {
 		return nil
 	}
-	return s.sound.Err()
+	return snd.Err()
 }

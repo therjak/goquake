@@ -47,8 +47,7 @@ func (a *aSounds) stop(entnum, entchannel int) {
 	}
 	ps := c[entchannel]
 	if ps != nil {
-		ps.paused = true
-		ps.sound = nil
+		ps.stop()
 	}
 	c[entchannel] = nil
 	a.sounds[entnum] = c
