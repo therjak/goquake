@@ -35,9 +35,17 @@ type playingSound struct {
 
 func (s *playingSound) stop() {
 	s.mu.Lock()
+	s.done = true
 	s.paused = true
 	s.sound = nil
 	s.mu.Unlock()
+}
+
+func (s *playingSound) isDone() bool {
+	s.mu.Lock()
+	done := s.done
+	s.mu.Unlock()
+	return done
 }
 
 func (s *playingSound) spatialize(listener int, listenerPos, listenerRight vec.Vec3) {
@@ -78,6 +86,11 @@ func (s *playingSound) Stream(samples [][2]float64) (int, bool) {
 		return len(samples), true
 	}
 	n, ok := snd.Stream(samples)
+	if !ok {
+		s.mu.Lock()
+		s.done = true
+		s.mu.Unlock()
+	}
 	for i := range samples[:n] {
 		samples[i][0] *= left * s.masterVolume
 		samples[i][1] *= right * s.masterVolume
