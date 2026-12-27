@@ -54,6 +54,7 @@ func (sp *SoundPrecache) Start(entnum int, entchannel int, sfx int, sndOrigin ve
 	}:
 	case <-sp.sys.done:
 	}
+	runtime.KeepAlive(sp)
 }
 
 func (sp *SoundPrecache) StartAmbient(sfx int, sndOrigin vec.Vec3, fvol float32, attenuation float32) {
@@ -73,4 +74,5 @@ func (sp *SoundPrecache) StartAmbient(sfx int, sndOrigin vec.Vec3, fvol float32,
 	}:
 	case <-sp.sys.done:
 	}
+	runtime.KeepAlive(sp)
 }
