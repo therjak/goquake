@@ -6,6 +6,8 @@ import (
 	"log"
 	"unsafe"
 
+	"goquake/glh"
+
 	"github.com/go-gl/gl/v4.6-core/gl"
 	"github.com/veandco/go-sdl2/sdl"
 )
@@ -26,10 +28,15 @@ func Size() (int, int) {
 }
 
 func Shutdown() {
-	sdl.GLDeleteContext(context)
-	context = nil
-	window.Destroy()
-	window = nil
+	glh.SetContextActive(false)
+	if context != nil {
+		sdl.GLDeleteContext(context)
+		context = nil
+	}
+	if window != nil {
+		window.Destroy()
+		window = nil
+	}
 }
 
 func InitIcon() {
@@ -180,6 +187,7 @@ func SetMode(m Mode) {
 		if err := gl.Init(); err != nil {
 			log.Fatalf("Couln't init gl: %v", err)
 		}
+		glh.SetContextActive(true)
 		gl.DebugMessageCallback(debugCb, unsafe.Pointer(nil))
 	}
 }

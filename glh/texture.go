@@ -28,6 +28,9 @@ type textureCube struct {
 
 func deleteTexture(id uint32) {
 	mainthread.CallNonBlock(func() {
+		if !contextActive {
+			return
+		}
 		gl.DeleteTextures(1, &id)
 	})
 }
