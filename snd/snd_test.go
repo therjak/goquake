@@ -3,6 +3,7 @@
 package snd
 
 import (
+	"math"
 	"runtime"
 	"sync"
 	"testing"
@@ -88,4 +89,106 @@ func TestSndSysConcurrentShutdown(t *testing.T) {
 		sys.Shutdown()
 	}()
 	wg.Wait()
+}
+
+func makeTestPCM(numSamples int, loopStart, loopSamples uint32) *pcmSound {
+	data := make([]byte, numSamples)
+	for i := range data {
+		data[i] = byte(128 + i)
+	}
+	return &pcmSound{
+		name:          "test.wav",
+		numChans:      1,
+		loopStart:     loopStart,
+		loopSamples:   loopSamples,
+		sampleRate:    desiredSampleRate,
+		byteRate:      desiredSampleRate,
+		bytesPerFrame: 1,
+		bitsPerSample: 8,
+		data:          data,
+		dataSize:      uint32(len(data)),
+	}
+}
+
+func TestNewSoundStreamerLooping(t *testing.T) {
+	t.Run("non-looping wav without forceLoop plays once", func(t *testing.T) {
+		p := makeTestPCM(4, math.MaxUint32, 0)
+		s, err := newSoundStreamer(p, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		buf := make([][2]float64, 10)
+		n, ok := s.Stream(buf)
+		if n != 4 || !ok {
+			t.Fatalf("expected (4, true), got (%d, %v)", n, ok)
+		}
+		n, ok = s.Stream(buf)
+		if n != 0 || ok {
+			t.Fatalf("expected (0, false) at EOF, got (%d, %v)", n, ok)
+		}
+	})
+
+	t.Run("ambient wav without cue chunk loops whole sample", func(t *testing.T) {
+		p := makeTestPCM(4, math.MaxUint32, 0)
+		s, err := newSoundStreamer(p, true)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		buf := make([][2]float64, 10)
+		n, ok := s.Stream(buf)
+		if n != 10 || !ok {
+			t.Fatalf("expected (10, true), got (%d, %v)", n, ok)
+		}
+		// Sample 0 and sample 4 should match because the 4-sample clip loops.
+		if buf[0][0] != buf[4][0] || buf[1][0] != buf[5][0] {
+			t.Fatalf("expected full-clip loop, got samples %v", buf)
+		}
+	})
+
+	t.Run("wav with cue chunk and no ltxt loops from loopStart to end even without forceLoop", func(t *testing.T) {
+		p := makeTestPCM(6, 2, 0)
+		s, err := newSoundStreamer(p, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		buf := make([][2]float64, 10)
+		n, ok := s.Stream(buf)
+		if n != 10 || !ok {
+			t.Fatalf("expected (10, true), got (%d, %v)", n, ok)
+		}
+		// Sequence should be: 0, 1, 2, 3, 4, 5, 2, 3, 4, 5
+		if buf[6][0] != buf[2][0] || buf[7][0] != buf[3][0] {
+			t.Fatalf("expected loop starting at sample 2, got buf[2]=%v buf[6]=%v", buf[2][0], buf[6][0])
+		}
+	})
+
+	t.Run("wav with cue chunk and ltxt loops between loopStart and loopStart+loopSamples", func(t *testing.T) {
+		p := makeTestPCM(6, 1, 2)
+		s, err := newSoundStreamer(p, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		buf := make([][2]float64, 8)
+		n, ok := s.Stream(buf)
+		if n != 8 || !ok {
+			t.Fatalf("expected (8, true), got (%d, %v)", n, ok)
+		}
+		// Sequence should be: 0, 1, 2, 1, 2, 1, 2, 1
+		if buf[3][0] != buf[1][0] || buf[4][0] != buf[2][0] {
+			t.Fatalf("expected loop [1,3), got buf[1]=%v buf[2]=%v buf[3]=%v buf[4]=%v", buf[1][0], buf[2][0], buf[3][0], buf[4][0])
+		}
+	})
+
+	t.Run("wav with overflowing loopSamples clamps to end without error", func(t *testing.T) {
+		p := makeTestPCM(4, 1, math.MaxUint32)
+		s, err := newSoundStreamer(p, true)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		buf := make([][2]float64, 8)
+		n, ok := s.Stream(buf)
+		if n != 8 || !ok {
+			t.Fatalf("expected (8, true), got (%d, %v)", n, ok)
+		}
+	})
 }

@@ -4,6 +4,7 @@ package snd
 
 import (
 	"log"
+	"math"
 	"path/filepath"
 	"sync"
 	"uuid"
@@ -63,19 +64,10 @@ func (s *SndSys) startSound(start Start) {
 		return
 	}
 
-	var ns beep.Streamer
-	nss := newSound(pres)
-	ns = nss
-	if start.looping {
-		begin := int(pres.loopStart)
-		end := int(pres.loopStart + pres.loopSamples)
-
-		var err error
-		ns, err = beep.Loop2(nss, beep.LoopBetween(begin, end))
-		if err != nil {
-			log.Printf("%d: %v", start.sfx, err)
-			return
-		}
+	ns, err := newSoundStreamer(pres, start.looping)
+	if err != nil {
+		log.Printf("%d: %v", start.sfx, err)
+		return
 	}
 
 	ps := &playingSound{
@@ -93,6 +85,42 @@ func (s *SndSys) startSound(start Start) {
 	speaker.Play(ps)
 
 	// TODO: how/when to remove sounds from activeSounds?
+}
+
+func newSoundStreamer(pres *pcmSound, forceLoop bool) (beep.Streamer, error) {
+	nss := newSound(pres)
+	totalLen := nss.Len()
+	hasLoop := pres.loopStart != math.MaxUint32
+	if totalLen <= 0 || (!hasLoop && !forceLoop) {
+		return nss, nil
+	}
+
+	var begin, end int
+	if hasLoop {
+		begin = int(pres.loopStart)
+		if pres.loopSamples > 0 {
+			end64 := uint64(pres.loopStart) + uint64(pres.loopSamples)
+			if end64 > uint64(totalLen) {
+				end = totalLen
+			} else {
+				end = int(end64)
+			}
+		} else {
+			end = totalLen
+		}
+		if begin < 0 || begin >= end {
+			if !forceLoop {
+				return nss, nil
+			}
+			begin = 0
+			end = totalLen
+		}
+	} else {
+		begin = 0
+		end = totalLen
+	}
+
+	return beep.Loop2(nss, beep.LoopBetween(begin, end))
 }
 
 func (s *SndSys) stopSound(entnum, entchannel int) {
