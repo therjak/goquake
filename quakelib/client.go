@@ -497,6 +497,8 @@ func (c *ClientStatic) disconnectClient() error {
 
 	// stop sounds (especially looping!)
 	snd.StopAll()
+	cl.sound.Close()
+	cl.sound = nil
 
 	var sendErr error
 	if c.demoPlayback {
@@ -1900,6 +1902,7 @@ func (c *Client) ColorForEntity(e *Entity) vec.Vec3 {
 }
 
 func (c *Client) ClearState() error {
+	c.sound.Close()
 	cls.signon = 0
 	cl = Client{
 		staticEntities: make([]Entity, 0, 512),

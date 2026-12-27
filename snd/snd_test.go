@@ -433,3 +433,34 @@ func TestSndSysStartSoundClampsMasterVolume(t *testing.T) {
 		})
 	}
 }
+
+func TestSoundPrecacheClose(t *testing.T) {
+	// Nil receiver must not panic.
+	var nilPC *SoundPrecache
+	nilPC.Close()
+
+	stop := make(chan struct{})
+	sys := newSndSys(stop)
+	defer sys.Shutdown()
+
+	pc := sys.NewPrecache()
+	if pc == nil {
+		t.Fatal("expected non-nil precache")
+	}
+
+	// Close must deterministically remove the cache entry and be idempotent.
+	pc.Close()
+	pc.Close()
+
+	// Synchronize with SndSys.run by sending a no-op StopAll before inspecting cache on shutdown.
+	sys.StopAll()
+	sys.Shutdown()
+
+	if _, ok := sys.cache[pc.id]; ok {
+		t.Fatalf("expected precache %v to be removed from cache after Close", pc.id)
+	}
+
+	// Calling Close after Shutdown must not deadlock.
+	pc2 := &SoundPrecache{sys: sys, id: uuid.NewV7()}
+	pc2.Close()
+}
