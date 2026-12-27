@@ -276,4 +276,105 @@ func TestParseWAVValidationAndOddDataChunk(t *testing.T) {
 			t.Fatalf("expected 4 data bytes, got %d", len(pcm.data))
 		}
 	})
+
+	t.Run("matches ltxt mark to cue point by ID across multiple cues and LIST before cue", func(t *testing.T) {
+		var buf bytes.Buffer
+		buf.Write(buildWAV(1, 8, 1, 11025, []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}))
+
+		// Place LIST/adtl before cue chunk, with an unmatched mark followed by a mark for cue ID 20.
+		var adtl bytes.Buffer
+		adtl.WriteString("adtl")
+		adtl.WriteString("ltxt")
+		binary.Write(&adtl, binary.LittleEndian, uint32(12))
+		binary.Write(&adtl, binary.LittleEndian, uint32(99)) // unmatched CuePointID
+		binary.Write(&adtl, binary.LittleEndian, uint32(2))
+		adtl.WriteString("mark")
+		adtl.WriteString("ltxt")
+		binary.Write(&adtl, binary.LittleEndian, uint32(12))
+		binary.Write(&adtl, binary.LittleEndian, uint32(20)) // matches second cue point
+		binary.Write(&adtl, binary.LittleEndian, uint32(4))
+		adtl.WriteString("mark")
+
+		buf.WriteString("LIST")
+		binary.Write(&buf, binary.LittleEndian, uint32(adtl.Len()))
+		buf.Write(adtl.Bytes())
+
+		// Append cue chunk with 2 cue points: ID 10 at offset 1, ID 20 at offset 4.
+		buf.WriteString("cue ")
+		binary.Write(&buf, binary.LittleEndian, uint32(4+2*24))
+		binary.Write(&buf, binary.LittleEndian, uint32(2))
+		for _, cp := range []struct{ id, off uint32 }{{10, 1}, {20, 4}} {
+			binary.Write(&buf, binary.LittleEndian, cp.id)
+			binary.Write(&buf, binary.LittleEndian, cp.off)
+			buf.WriteString("data")
+			binary.Write(&buf, binary.LittleEndian, uint32(0))
+			binary.Write(&buf, binary.LittleEndian, uint32(0))
+			binary.Write(&buf, binary.LittleEndian, cp.off)
+		}
+
+		b := buf.Bytes()
+		binary.LittleEndian.PutUint32(b[4:8], uint32(len(b)-8))
+
+		pcm, err := parseWAV("multicue.wav", bytes.NewReader(b))
+		if err != nil {
+			t.Fatalf("parseWAV failed: %v", err)
+		}
+		if pcm.loopStart != 4 || pcm.loopSamples != 4 {
+			t.Fatalf("expected loopStart=4 loopSamples=4, got loopStart=%d loopSamples=%d", pcm.loopStart, pcm.loopSamples)
+		}
+	})
+
+	t.Run("unmatched ltxt mark falls back to first cue point without loopSamples", func(t *testing.T) {
+		var buf bytes.Buffer
+		buf.Write(buildWAV(1, 8, 1, 11025, []byte{1, 2, 3, 4, 5, 6}))
+
+		buf.WriteString("cue ")
+		binary.Write(&buf, binary.LittleEndian, uint32(4+24))
+		binary.Write(&buf, binary.LittleEndian, uint32(1))
+		binary.Write(&buf, binary.LittleEndian, uint32(10))
+		binary.Write(&buf, binary.LittleEndian, uint32(2))
+		buf.WriteString("data")
+		binary.Write(&buf, binary.LittleEndian, uint32(0))
+		binary.Write(&buf, binary.LittleEndian, uint32(0))
+		binary.Write(&buf, binary.LittleEndian, uint32(2))
+
+		var adtl bytes.Buffer
+		adtl.WriteString("adtl")
+		adtl.WriteString("ltxt")
+		binary.Write(&adtl, binary.LittleEndian, uint32(12))
+		binary.Write(&adtl, binary.LittleEndian, uint32(99)) // does not match cue ID 10
+		binary.Write(&adtl, binary.LittleEndian, uint32(3))
+		adtl.WriteString("mark")
+
+		buf.WriteString("LIST")
+		binary.Write(&buf, binary.LittleEndian, uint32(adtl.Len()))
+		buf.Write(adtl.Bytes())
+
+		b := buf.Bytes()
+		binary.LittleEndian.PutUint32(b[4:8], uint32(len(b)-8))
+
+		pcm, err := parseWAV("unmatched_mark.wav", bytes.NewReader(b))
+		if err != nil {
+			t.Fatalf("parseWAV failed: %v", err)
+		}
+		if pcm.loopStart != 2 || pcm.loopSamples != 0 {
+			t.Fatalf("expected loopStart=2 loopSamples=0, got loopStart=%d loopSamples=%d", pcm.loopStart, pcm.loopSamples)
+		}
+	})
+
+	t.Run("rejects cue point count exceeding cue chunk size", func(t *testing.T) {
+		var buf bytes.Buffer
+		buf.Write(buildWAV(1, 8, 1, 11025, []byte{1, 2, 3, 4}))
+
+		buf.WriteString("cue ")
+		binary.Write(&buf, binary.LittleEndian, uint32(4))
+		binary.Write(&buf, binary.LittleEndian, uint32(5)) // claims 5 cue points in 4-byte chunk
+
+		b := buf.Bytes()
+		binary.LittleEndian.PutUint32(b[4:8], uint32(len(b)-8))
+
+		if _, err := parseWAV("bad_cue_count.wav", bytes.NewReader(b)); err == nil {
+			t.Fatal("expected error for cue point count exceeding chunk size")
+		}
+	})
 }
