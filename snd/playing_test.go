@@ -64,3 +64,55 @@ func TestPlayingSoundConcurrentSpatializeStopStream(t *testing.T) {
 		t.Fatalf("expected stopped sound to return (0, false), got (%d, %v)", n, ok)
 	}
 }
+
+func TestPlayingSoundSpatializeLocalAndClient(t *testing.T) {
+	listenerID := 1
+	listenerPos := vec.Vec3{0, 0, 0}
+	listenerRight := vec.Vec3{0, 1, 0}
+
+	t.Run("local sound (entchannel < 0) is not spatialized", func(t *testing.T) {
+		ps := &playingSound{
+			entnum:             Local,
+			entchannel:         -1,
+			origin:             vec.Vec3{0, 5000, 0},
+			distanceMultiplier: 1.0 / clipDistance,
+		}
+		ps.spatialize(listenerID, listenerPos, listenerRight)
+		if ps.left != 1 || ps.right != 1 {
+			t.Fatalf("expected local sound (1, 1), got (%v, %v)", ps.left, ps.right)
+		}
+	})
+
+	t.Run("client sound (entnum == Local, entchannel == 0) is spatialized by origin", func(t *testing.T) {
+		ps := &playingSound{
+			entnum:             Local,
+			entchannel:         0,
+			origin:             vec.Vec3{0, 500, 0}, // directly to the right, half clipDistance
+			distanceMultiplier: 1.0 / clipDistance,
+		}
+		ps.spatialize(listenerID, listenerPos, listenerRight)
+		if ps.left >= 0.01 || ps.right <= 0.99 {
+			t.Fatalf("expected right-panned client sound (~0, ~1), got (%v, %v)", ps.left, ps.right)
+		}
+
+		// Beyond clipDistance should attenuate to silence.
+		ps.origin = vec.Vec3{0, 2000, 0}
+		ps.spatialize(listenerID, listenerPos, listenerRight)
+		if ps.left != 0 || ps.right != 0 {
+			t.Fatalf("expected distant client sound (0, 0), got (%v, %v)", ps.left, ps.right)
+		}
+	})
+
+	t.Run("listener entity sound is full volume", func(t *testing.T) {
+		ps := &playingSound{
+			entnum:             listenerID,
+			entchannel:         1,
+			origin:             vec.Vec3{0, 5000, 0},
+			distanceMultiplier: 1.0 / clipDistance,
+		}
+		ps.spatialize(listenerID, listenerPos, listenerRight)
+		if ps.left != 1 || ps.right != 1 {
+			t.Fatalf("expected listener entity sound (1, 1), got (%v, %v)", ps.left, ps.right)
+		}
+	})
+}
