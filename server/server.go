@@ -135,11 +135,14 @@ type Server struct {
 	cmdMu    sync.Mutex
 	cmdQueue []string
 
-	config      atomic.Pointer[GameConfig]
-	status      atomic.Pointer[serverStatus]
-	archivedCfg atomic.Pointer[string]
-	spawnEvents chan SpawnEvent
-	profile     *frameProfile
+	config          atomic.Pointer[GameConfig]
+	status          atomic.Pointer[serverStatus]
+	archivedCfg     atomic.Pointer[string]
+	spawnEvents     chan SpawnEvent
+	cmdNotify       chan struct{}
+	tickRateChanged chan struct{}
+	errCh           chan error
+	profile         *frameProfile
 }
 
 type serverStatus struct {
@@ -174,6 +177,9 @@ func NewServer() *Server {
 		defaultProtocol: cmdl.Protocol(),
 		cvars:           sc,
 		spawnEvents:     make(chan SpawnEvent, 4),
+		cmdNotify:       make(chan struct{}, 1),
+		tickRateChanged: make(chan struct{}, 1),
+		errCh:           make(chan error, 4),
 	}
 	s.initCommands(sc.registry)
 	s.profile = newFrameProfile(s)
@@ -219,6 +225,63 @@ func (s *Server) notifySpawn(ok bool) {
 		default:
 		}
 		s.spawnEvents <- ev
+	}
+}
+
+func (s *Server) signalCmd() {
+	if s.cmdNotify == nil {
+		return
+	}
+	select {
+	case s.cmdNotify <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Server) signalTickRate() {
+	if s.tickRateChanged == nil {
+		return
+	}
+	select {
+	case s.tickRateChanged <- struct{}{}:
+	default:
+	}
+}
+
+// PollError returns the next error produced by the server loop without blocking.
+// It is safe to call from any goroutine.
+func (s *Server) PollError() (error, bool) {
+	if s.errCh == nil {
+		return nil, false
+	}
+	select {
+	case err := <-s.errCh:
+		return err, true
+	default:
+		return nil, false
+	}
+}
+
+func (s *Server) clearErrors() {
+	for {
+		if _, ok := s.PollError(); !ok {
+			return
+		}
+	}
+}
+
+func (s *Server) reportError(err error) {
+	if err == nil || s.errCh == nil {
+		return
+	}
+	select {
+	case s.errCh <- err:
+	default:
+		select {
+		case <-s.errCh:
+		default:
+		}
+		s.errCh <- err
 	}
 }
 
@@ -324,6 +387,7 @@ func (s *Server) initCallbacks() {
 			return
 		}
 		s.updateArchivedCvars()
+		s.signalTickRate()
 	})
 
 	updateArchived := func(*cvar.Cvar) {
@@ -1385,6 +1449,7 @@ func (s *Server) Shutdown() error {
 	s.clearCommands()
 	s.cbuf.Clear()
 	s.clearSpawnEvents()
+	s.clearErrors()
 	return s.shutdownActive()
 }
 
