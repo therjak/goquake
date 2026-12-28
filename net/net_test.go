@@ -1038,3 +1038,32 @@ func TestHandShakeFallbackIPv4AndIPv6(t *testing.T) {
 		}
 	})
 }
+
+func TestRejectPackets(t *testing.T) {
+	tests := []struct {
+		name   string
+		packet []byte
+		want   string
+	}{
+		{name: "versionError", packet: versionError, want: "Incompatible version.\n"},
+		{name: "serverFullError", packet: serverFullError, want: "Server is full.\n"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, port := startMockHandshakeServer(t, "udp4", "127.0.0.1:0", func(int) []byte {
+				return tc.packet
+			})
+			defer srv.Close()
+
+			_, _, err := handShake("127.0.0.1", port)
+			var rej *rejectError
+			if !errors.As(err, &rej) {
+				t.Fatalf("handShake err = %v, want *rejectError", err)
+			}
+			if rej.reason != tc.want {
+				t.Fatalf("rejectError.reason = %q, want %q", rej.reason, tc.want)
+			}
+		})
+	}
+}
