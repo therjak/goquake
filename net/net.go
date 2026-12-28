@@ -508,6 +508,22 @@ func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks 
 	}
 }
 
+func writeReliableFragment(c net.Conn, sendBuf *bytes.Buffer, reliableMsg []byte, seq uint32) error {
+	chunkLen := len(reliableMsg)
+	flags := uint32(NETFLAG_DATA | NETFLAG_EOM)
+	if chunkLen > DATAGRAM_MTU {
+		chunkLen = DATAGRAM_MTU
+		flags = NETFLAG_DATA
+	}
+	length := uint32(chunkLen + 8)
+	sendBuf.Reset()
+	binary.Write(sendBuf, binary.BigEndian, length|flags)
+	binary.Write(sendBuf, binary.BigEndian, seq)
+	sendBuf.Write(reliableMsg[:chunkLen])
+	_, err := c.Write(sendBuf.Bytes())
+	return err
+}
+
 func writeUDP(c net.Conn, reliableIn <-chan msg, unreliableIn <-chan msg, acks <-chan uint32, reliableReady chan<- struct{}, closed <-chan struct{}, peerClosed <-chan struct{}) {
 	unreliableSequence := uint32(0)
 	sendSequence := uint32(0)
@@ -549,8 +565,8 @@ func writeUDP(c net.Conn, reliableIn <-chan msg, unreliableIn <-chan msg, acks <
 				log.Printf("ack sequencing error")
 			}
 			// remove last message
-			if len(reliableMsg) > protocol.MaxDatagram {
-				reliableMsg = reliableMsg[protocol.MaxDatagram:]
+			if len(reliableMsg) > DATAGRAM_MTU {
+				reliableMsg = reliableMsg[DATAGRAM_MTU:]
 			} else {
 				reliableMsg = reliableMsg[:0]
 			}
@@ -560,24 +576,12 @@ func writeUDP(c net.Conn, reliableIn <-chan msg, unreliableIn <-chan msg, acks <
 				}
 			}
 			if len(reliableMsg) != 0 {
-				// So we got our last reliableMsg acked and the packet was larger than
-				// MaxDatagram, so send next packet
-				length := protocol.MaxDatagram + 8
-				eom := 0
-				if len(reliableMsg) <= protocol.MaxDatagram {
-					length = len(reliableMsg) + 8
-					eom = NETFLAG_EOM
-				}
-				sendBuf.Reset()
-				binary.Write(&sendBuf, binary.BigEndian, uint32(length|NETFLAG_DATA|eom))
-				binary.Write(&sendBuf, binary.BigEndian, uint32(sendSequence))
-				sendSequence++
-				sendBuf.Write(reliableMsg[:length-8])
-				_, err := c.Write(sendBuf.Bytes())
-				if err != nil {
+				// Previous fragment was acked; send next fragment.
+				if err := writeReliableFragment(c, &sendBuf, reliableMsg, sendSequence); err != nil {
 					log.Printf("Write failed: %v", err)
 					return
 				}
+				sendSequence++
 				resendTimer.Reset(time.Second)
 				continue
 			}
@@ -591,18 +595,7 @@ func writeUDP(c net.Conn, reliableIn <-chan msg, unreliableIn <-chan msg, acks <
 			if !reliableInFlight {
 				continue
 			}
-			length := protocol.MaxDatagram + 8
-			eom := 0
-			if len(reliableMsg) <= protocol.MaxDatagram {
-				length = len(reliableMsg) + 8
-				eom = NETFLAG_EOM
-			}
-			sendBuf.Reset()
-			binary.Write(&sendBuf, binary.BigEndian, uint32(length|NETFLAG_DATA|eom))
-			binary.Write(&sendBuf, binary.BigEndian, uint32(sendSequence-1))
-			sendBuf.Write(reliableMsg[:length-8])
-			_, err := c.Write(sendBuf.Bytes())
-			if err != nil {
+			if err := writeReliableFragment(c, &sendBuf, reliableMsg, sendSequence-1); err != nil {
 				log.Printf("Write failed: %v", err)
 				return
 			}
@@ -612,35 +605,34 @@ func writeUDP(c net.Conn, reliableIn <-chan msg, unreliableIn <-chan msg, acks <
 			if !isOpen {
 				return
 			}
+			if len(m.data) < 1 {
+				continue
+			}
 			// first byte of msg indicates reliable (1); do not send this byte out
 			reliableMsg = m.data[1:]
 			reliableInFlight = true
 
-			length := protocol.MaxDatagram + 8
-			eom := 0
-			if len(reliableMsg) <= protocol.MaxDatagram {
-				length = len(reliableMsg) + 8
-				eom = NETFLAG_EOM
-			}
-			sendBuf.Reset()
-			binary.Write(&sendBuf, binary.BigEndian, uint32(length|NETFLAG_DATA|eom))
-			binary.Write(&sendBuf, binary.BigEndian, uint32(sendSequence))
-			sendSequence++
-			sendBuf.Write(reliableMsg[:length-8])
-			_, err := c.Write(sendBuf.Bytes())
-			if err != nil {
+			if err := writeReliableFragment(c, &sendBuf, reliableMsg, sendSequence); err != nil {
 				log.Printf("Write failed: %v", err)
 				return
 			}
+			sendSequence++
 			resendTimer.Reset(time.Second)
 
 		case m, isOpen := <-unreliableIn:
 			if !isOpen {
 				return
 			}
+			if len(m.data) < 1 {
+				continue
+			}
 			// first byte of msg indicates unreliable (2); do not send this byte out
 			// 8 byte 'header' + data
 			length := len(m.data) - 1 /*reliable bit*/ + 8 /*net header*/
+			if length > maxMessage || length > NETFLAG_LENGTH_MASK {
+				log.Printf("Unreliable message too large: %d bytes (max %d)", len(m.data)-1, maxMessage-8)
+				continue
+			}
 			sendBuf.Reset()
 			binary.Write(&sendBuf, binary.BigEndian, uint32(length|NETFLAG_UNRELIABLE))
 			binary.Write(&sendBuf, binary.BigEndian, uint32(unreliableSequence))
@@ -920,6 +912,11 @@ func (c *Connection) SendUnreliableMessage(data []byte) int {
 	case <-c.peerClosed:
 		return -1
 	default:
+	}
+
+	if c.con != nil && len(data)+8 > maxMessage {
+		log.Printf("Unreliable message too large: %d bytes (max %d)", len(data), maxMessage-8)
+		return 0
 	}
 
 	m := make([]byte, len(data)+1)
