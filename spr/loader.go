@@ -201,12 +201,8 @@ func readFrame(buf io.Reader, modName string, index int) (*Frame, error) {
 	}
 	size := f.Width * f.Height
 	data := make([]byte, size)
-	l, err := buf.Read(data)
-	if err != nil {
+	if _, err := io.ReadFull(buf, data); err != nil {
 		return nil, err
-	}
-	if l != int(size) {
-		return nil, fmt.Errorf("readFrame: not enough pixel data")
 	}
 	rgba := palette.Table.Convert(data)
 	palette.AlphaEdgeFix(f.Width, f.Height, rgba)
