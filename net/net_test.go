@@ -1041,8 +1041,48 @@ func TestCheckNewConnectionsDuplicateUDPAddr(t *testing.T) {
 		t.Fatalf("resent CCREP_ACCEPT port = %d, want %d", gotPort, wantPort)
 	}
 
-	// Third request after 2s must close the stale connection and return nil.
+	// Third request after 2s while connection is still active must NOT kick it.
 	conn.connectTime = time.Now().Add(-3 * time.Second)
+	conn.lastRecv.Store(time.Now().Add(-staleReconnectIdleTimeout - time.Second).UnixNano())
+	// Send a valid unreliable packet from clientSock to the dedicated server port to refresh lastRecv.
+	var pkt bytes.Buffer
+	binary.Write(&pkt, binary.BigEndian, uint32(9|NETFLAG_UNRELIABLE))
+	binary.Write(&pkt, binary.BigEndian, uint32(0))
+	pkt.WriteByte(0x42)
+	if _, err := clientSock.WriteToUDP(pkt.Bytes(), conn.con.LocalAddr().(*net.UDPAddr)); err != nil {
+		t.Fatalf("clientSock.WriteToUDP failed: %v", err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for {
+		data, err := conn.GetMessage()
+		if err != nil {
+			t.Fatalf("conn.GetMessage failed: %v", err)
+		}
+		if data != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for valid packet to refresh lastRecv")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	listenChan <- listenRequest{
+		addr: &net.UDPAddr{IP: append(net.IP(nil), clientAddr.IP...), Port: clientAddr.Port, Zone: clientAddr.Zone},
+		conn: listener,
+	}
+	if active := CheckNewConnections(); active != nil {
+		active.Close()
+		t.Fatal("active duplicate CheckNewConnections returned a new connection, want nil")
+	}
+	select {
+	case <-conn.closed:
+		t.Fatal("active existing connection was closed by duplicate CCREQ_CONNECT")
+	default:
+	}
+
+	// Fourth request after 2s when connection has been idle past staleReconnectIdleTimeout must close it.
+	conn.lastRecv.Store(time.Now().Add(-staleReconnectIdleTimeout - time.Second).UnixNano())
 	listenChan <- listenRequest{
 		addr: &net.UDPAddr{IP: append(net.IP(nil), clientAddr.IP...), Port: clientAddr.Port, Zone: clientAddr.Zone},
 		conn: listener,
@@ -2025,6 +2065,7 @@ func TestCheckNewConnectionsDoesNotStarveOnDuplicateRequests(t *testing.T) {
 
 	t.Run("stale_duplicate_returns_nil_before_next_request", func(t *testing.T) {
 		conn1.connectTime = time.Now().Add(-3 * time.Second)
+		conn1.lastRecv.Store(time.Now().Add(-staleReconnectIdleTimeout - time.Second).UnixNano())
 		enqueue(sock1) // stale duplicate -> closes conn1 and yields to server
 		enqueue(sock2) // queued behind stale duplicate
 

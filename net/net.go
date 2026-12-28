@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"uuid"
 
@@ -34,6 +35,7 @@ const (
 
 type Connection struct {
 	connectTime   time.Time
+	lastRecv      atomic.Int64
 	con           net.Conn
 	reliableIn    <-chan msg
 	unreliableIn  <-chan msg
@@ -159,10 +161,11 @@ func Connect(host string) (*Connection, error) {
 }
 
 var (
-	resolveTimeout         = 2 * time.Second
-	handshakeTimeout       = 2 * time.Second
-	handshakeRetryInterval = 500 * time.Millisecond
-	lookupIPAddr           = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+	resolveTimeout            = 2 * time.Second
+	handshakeTimeout          = 2 * time.Second
+	handshakeRetryInterval    = 500 * time.Millisecond
+	staleReconnectIdleTimeout = 10 * time.Second
+	lookupIPAddr              = func(ctx context.Context, host string) ([]net.IPAddr, error) {
 		return net.DefaultResolver.LookupIPAddr(ctx, host)
 	}
 )
@@ -311,8 +314,9 @@ func newUDPConnection(c net.Conn) *Connection {
 	closeTransport := sync.OnceFunc(func() {
 		close(transportClosed)
 	})
+	now := time.Now()
 	conn := &Connection{
-		connectTime:   time.Now(),
+		connectTime:   now,
 		con:           c,
 		reliableIn:    inReliable,
 		unreliableIn:  inUnreliable,
@@ -323,10 +327,11 @@ func newUDPConnection(c net.Conn) *Connection {
 		peerClosed:    transportClosed,
 		uuid:          uuid.New(),
 	}
+	conn.lastRecv.Store(now.UnixNano())
 	acks := make(chan uint32, 1)
 	go func() {
 		defer closeTransport()
-		readUDP(c, inReliable, inUnreliable, acks, closed, transportClosed)
+		readUDPWithActivity(c, inReliable, inUnreliable, acks, closed, transportClosed, &conn.lastRecv)
 	}()
 	go func() {
 		defer closeTransport()
@@ -520,6 +525,10 @@ func isValidUnreliableSeq(seq, expected uint32) bool {
 }
 
 func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks chan<- uint32, closed <-chan struct{}, peerClosed <-chan struct{}) {
+	readUDPWithActivity(c, reliableOut, unreliableOut, acks, closed, peerClosed, nil)
+}
+
+func readUDPWithActivity(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks chan<- uint32, closed <-chan struct{}, peerClosed <-chan struct{}, lastRecv *atomic.Int64) {
 	// Read
 	defer c.Close()
 
@@ -529,6 +538,12 @@ func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks 
 
 	idleTimeout := MessageTimeout()
 	resetDeadline := true
+	markActive := func() {
+		resetDeadline = true
+		if lastRecv != nil {
+			lastRecv.Store(time.Now().UnixNano())
+		}
+	}
 
 	unreliableSequence := uint32(0)
 	receiveSequence := uint32(0)
@@ -593,7 +608,7 @@ func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks 
 				// Stale datagram or implausible forward sequence jump.
 				continue
 			}
-			resetDeadline = true
+			markActive()
 			unreliableSequence = sequence + 1
 			unreliableBuf.Reset()
 			// we need to pass the information of unreliable forward, add the 2
@@ -622,7 +637,7 @@ func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks 
 			}
 			continue
 		} else if flags&NETFLAG_ACK != 0 {
-			resetDeadline = true
+			markActive()
 			select {
 			case acks <- sequence:
 			case <-closed:
@@ -636,7 +651,7 @@ func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks 
 				// Out-of-order future packet; drop without ACKing.
 				continue
 			}
-			resetDeadline = true
+			markActive()
 			if sequence != receiveSequence {
 				// Duplicate of an already-received packet; re-ACK without re-delivering.
 				if !sendAck(sequence) {
@@ -933,18 +948,21 @@ drain:
 		netMu.RUnlock()
 		if existing != nil {
 			log.Printf("ListenRequest from %v already known", req.addr.IP)
-			if existing.connectTime.Add(2 * time.Second).After(time.Now()) {
+			now := time.Now()
+			if existing.connectTime.Add(2 * time.Second).After(now) {
 				if laddr, ok := existing.con.LocalAddr().(*net.UDPAddr); ok {
 					if _, err := req.conn.WriteToUDP(makeAcceptPacket(laddr.Port), req.addr); err != nil {
 						log.Printf("Error resending CCREP_ACCEPT to %v: %v", req.addr, err)
 					}
 				}
-			} else {
+			} else if now.Sub(time.Unix(0, existing.lastRecv.Load())) >= staleReconnectIdleTimeout {
 				log.Printf("Let them retry")
-				// Close stale connection and return nil so the server can drop
+				// Close stale idle connection and return nil so the server can drop
 				// the closed client slot before another connection is accepted.
 				existing.Close()
 				return nil
+			} else {
+				log.Printf("Ignoring duplicate ListenRequest from active client %v", req.addr.IP)
 			}
 			continue
 		}
