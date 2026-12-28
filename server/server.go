@@ -379,19 +379,20 @@ func (s *Server) initCallbacks() {
 			cv.SetValue(v)
 			return
 		}
-		s.updateArchivedCvars()
 		s.signalTickRate()
 	})
 
-	updateArchived := func(*cvar.Cvar) {
-		s.updateArchivedCvars()
+	for _, cv := range *s.cvars.registry {
+		prev := cv.Callback()
+		cv.SetCallback(func(cv *cvar.Cvar) {
+			if prev != nil {
+				prev(cv)
+			}
+			if cv.Archive() {
+				s.updateArchivedCvars()
+			}
+		})
 	}
-	s.cvars.altNoClip.SetCallback(updateArchived)
-	s.cvars.saved1.SetCallback(updateArchived)
-	s.cvars.saved2.SetCallback(updateArchived)
-	s.cvars.saved3.SetCallback(updateArchived)
-	s.cvars.saved4.SetCallback(updateArchived)
-	s.cvars.savedGameCfg.SetCallback(updateArchived)
 }
 
 func (s *Server) updateStatusSnapshot() {

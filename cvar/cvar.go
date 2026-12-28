@@ -70,6 +70,10 @@ func (cv *Cvar) SetA() bool {
 	return cv.seta
 }
 
+func (cv *Cvar) Callback() CallbackFunc {
+	return cv.callback
+}
+
 func (cv *Cvar) SetCallback(cb CallbackFunc) {
 	cv.callback = cb
 }

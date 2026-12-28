@@ -12,6 +12,7 @@ import (
 	"goquake/conlog"
 	"goquake/cvar"
 	"goquake/net"
+	"goquake/progs"
 	"goquake/protocol"
 )
 
@@ -677,4 +678,97 @@ func TestServerErrorPolling(t *testing.T) {
 	if _, ok := s.PollError(); ok {
 		t.Error("PollError() returned error after Shutdown")
 	}
+}
+
+func TestServerSetaArchivedSnapshotUpdates(t *testing.T) {
+	t.Run("direct mutation after seta", func(t *testing.T) {
+		s := NewServer()
+		s.EnqueueCommand("seta sv_gravity 400")
+		if err := s.FlushCommands(); err != nil {
+			t.Fatalf("FlushCommands() err = %v", err)
+		}
+
+		// Subsequent direct mutation (e.g., from Go code or QuakeC) must refresh archivedCfg.
+		s.cvars.serverGravity.SetByString("600")
+
+		var b strings.Builder
+		if err := s.WriteArchivedCvars(&b); err != nil {
+			t.Fatalf("WriteArchivedCvars() err = %v", err)
+		}
+		if !strings.Contains(b.String(), "seta sv_gravity \"600\"\n") {
+			t.Errorf("WriteArchivedCvars() missing updated sv_gravity, got:\n%s", b.String())
+		}
+	})
+
+	t.Run("seta with unchanged value", func(t *testing.T) {
+		s := NewServer()
+		s.EnqueueCommand("seta sv_gravity 800")
+		if err := s.FlushCommands(); err != nil {
+			t.Fatalf("FlushCommands() err = %v", err)
+		}
+
+		var b strings.Builder
+		if err := s.WriteArchivedCvars(&b); err != nil {
+			t.Fatalf("WriteArchivedCvars() err = %v", err)
+		}
+		if !strings.Contains(b.String(), "seta sv_gravity \"800\"\n") {
+			t.Errorf("WriteArchivedCvars() missing sv_gravity \"800\", got:\n%s", b.String())
+		}
+	})
+
+	t.Run("seta before failing command", func(t *testing.T) {
+		s := NewServer()
+		wantErr := errors.New("boom")
+		if err := s.commands.Add("failcmd", func(_ cbuf.Arguments) error {
+			return wantErr
+		}); err != nil {
+			t.Fatalf("commands.Add() err = %v", err)
+		}
+
+		// Neither unchanged seta nor creating a new user cvar triggers a cvar callback,
+		// so both rely on flushCommands refreshing archivedCfg even when a later command fails.
+		s.EnqueueCommand("seta sv_accelerate 10\nseta custom_fail_var 15\nfailcmd")
+		if err := s.FlushCommands(); !errors.Is(err, wantErr) {
+			t.Fatalf("FlushCommands() err = %v, want %v", err, wantErr)
+		}
+
+		var b strings.Builder
+		if err := s.WriteArchivedCvars(&b); err != nil {
+			t.Fatalf("WriteArchivedCvars() err = %v", err)
+		}
+		got := b.String()
+		for _, want := range []string{
+			"seta sv_accelerate \"10\"\n",
+			"seta custom_fail_var \"15\"\n",
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("WriteArchivedCvars() missing %q, got:\n%s", want, got)
+			}
+		}
+	})
+
+	t.Run("vm cvar_set on user-defined seta cvar", func(t *testing.T) {
+		s := NewServer()
+		s.EnqueueCommand("seta custom_vm_var 1")
+		if err := s.FlushCommands(); err != nil {
+			t.Fatalf("FlushCommands() err = %v", err)
+		}
+
+		prog := progs.NewEmptyProg()
+		prog.Globals.Parm0[0] = prog.AddString("custom_vm_var")
+		prog.Globals.Parm1[0] = prog.AddString("2")
+		s.vm.prog = prog
+
+		if err := s.vm.cvarSet(s); err != nil {
+			t.Fatalf("cvarSet() err = %v", err)
+		}
+
+		var b strings.Builder
+		if err := s.WriteArchivedCvars(&b); err != nil {
+			t.Fatalf("WriteArchivedCvars() err = %v", err)
+		}
+		if !strings.Contains(b.String(), "seta custom_vm_var \"2\"\n") {
+			t.Errorf("WriteArchivedCvars() missing updated custom_vm_var, got:\n%s", b.String())
+		}
+	})
 }

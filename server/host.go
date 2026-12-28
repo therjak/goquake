@@ -97,13 +97,10 @@ func (s *Server) FlushCommands() error {
 func (s *Server) flushCommands() error {
 	s.drainCommands()
 	hadCmds := s.cbuf.Buf() != ""
-	if err := s.cbuf.Execute(); err != nil {
-		return err
-	}
 	if hadCmds {
-		s.updateArchivedCvars()
+		defer s.updateArchivedCvars()
 	}
-	return nil
+	return s.cbuf.Execute()
 }
 
 func (s *Server) ServerFrame() error {
