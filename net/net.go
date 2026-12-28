@@ -154,8 +154,10 @@ func Connect(host string) (*Connection, error) {
 }
 
 var (
-	handshakeTimeout = 2 * time.Second
-	lookupIPAddr     = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+	resolveTimeout         = 2 * time.Second
+	handshakeTimeout       = 2 * time.Second
+	handshakeRetryInterval = 500 * time.Millisecond
+	lookupIPAddr           = func(ctx context.Context, host string) ([]net.IPAddr, error) {
 		return net.DefaultResolver.LookupIPAddr(ctx, host)
 	}
 )
@@ -198,7 +200,14 @@ func resolveUDPAddrs(host string, port int) ([]*net.UDPAddr, error) {
 		}}, nil
 	}
 
-	ips, err := lookupIPAddr(context.Background(), host)
+	ctx := context.Background()
+	if resolveTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, resolveTimeout)
+		defer cancel()
+	}
+
+	ips, err := lookupIPAddr(ctx, host)
 	if err != nil {
 		return nil, fmt.Errorf("Could not resolve address %v: %w", host, err)
 	}
@@ -416,27 +425,41 @@ func handShakeAddr(radd *net.UDPAddr) (net.Conn, error) {
 		}
 	}()
 
-	if err := c.SetReadDeadline(time.Now().Add(handshakeTimeout)); err != nil {
-		return nil, err
-	}
-
-	i, err := c.WriteToUDPAddrPort([]byte(connectRequest), target)
-	if err != nil {
-		return nil, err
-	}
-	if i != len(connectRequest) {
-		return nil, fmt.Errorf("Did not send full message")
-	}
-
+	deadline := time.Now().Add(handshakeTimeout)
 	b := make([]byte, maxMessage)
+	var i int
+sendLoop:
 	for {
-		var from netip.AddrPort
-		i, from, err = c.ReadFromUDPAddrPort(b)
+		n, err := c.WriteToUDPAddrPort([]byte(connectRequest), target)
 		if err != nil {
 			return nil, err
 		}
-		if netip.AddrPortFrom(from.Addr().Unmap(), from.Port()) == target {
-			break
+		if n != len(connectRequest) {
+			return nil, fmt.Errorf("Did not send full message")
+		}
+
+		readDeadline := deadline
+		if handshakeRetryInterval > 0 {
+			if next := time.Now().Add(handshakeRetryInterval); next.Before(readDeadline) {
+				readDeadline = next
+			}
+		}
+		if err := c.SetReadDeadline(readDeadline); err != nil {
+			return nil, err
+		}
+
+		for {
+			var from netip.AddrPort
+			i, from, err = c.ReadFromUDPAddrPort(b)
+			if err != nil {
+				if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() && time.Now().Before(deadline) {
+					continue sendLoop
+				}
+				return nil, err
+			}
+			if netip.AddrPortFrom(from.Addr().Unmap(), from.Port()) == target {
+				break sendLoop
+			}
 		}
 	}
 	if i < 5 {
