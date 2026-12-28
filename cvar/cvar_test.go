@@ -177,3 +177,27 @@ func TestCvarsCaseInsensitive(t *testing.T) {
 		t.Errorf("after RESET FOV: fov = %q, want %q", fov.String(), "90")
 	}
 }
+
+func TestCvarCallbackOnlyOnChange(t *testing.T) {
+	cv := New("sv_gravity", "800", NONE)
+	calls := 0
+	cv.SetCallback(func(*Cvar) {
+		calls++
+	})
+
+	cv.SetByString("800")
+	cv.SetValue(800)
+	if calls != 0 {
+		t.Fatalf("callback fired %d times for unchanged value, want 0", calls)
+	}
+
+	cv.SetByString("400")
+	if calls != 1 {
+		t.Fatalf("callback fired %d times after change, want 1", calls)
+	}
+
+	cv.SetByString("400")
+	if calls != 1 {
+		t.Fatalf("callback fired %d times after repeat change, want 1", calls)
+	}
+}

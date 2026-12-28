@@ -74,7 +74,7 @@ func (cv *Cvar) SetCallback(cb CallbackFunc) {
 }
 
 func (cv *Cvar) SetByString(s string) {
-	if cv.rom {
+	if cv.rom || cv.stringValue == s {
 		return
 	}
 	cv.stringValue = s
