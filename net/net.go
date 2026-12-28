@@ -44,6 +44,7 @@ type Connection struct {
 	reliableReady chan struct{}
 	closed        chan struct{}
 	peerClosed    <-chan struct{}
+	writeDone     <-chan struct{}
 	addr          string
 	uuid          uuid.UUID
 	closeOnce     sync.Once
@@ -61,6 +62,7 @@ var (
 	messageTimeout     = 300 * time.Second
 	resendInterval     = time.Second
 	maxReliableResends = 30
+	closeFlushTimeout  = 50 * time.Millisecond
 )
 
 // MessageTimeout returns the idle read timeout applied to new UDP connections.
@@ -83,6 +85,12 @@ func reliableRetryConfig() (time.Duration, int) {
 	netMu.RLock()
 	defer netMu.RUnlock()
 	return resendInterval, maxReliableResends
+}
+
+func getCloseFlushTimeout() time.Duration {
+	netMu.RLock()
+	defer netMu.RUnlock()
+	return closeFlushTimeout
 }
 
 func Port() int {
@@ -311,6 +319,7 @@ func newUDPConnection(c net.Conn) *Connection {
 	reliableReady <- struct{}{}
 	closed := make(chan struct{})
 	transportClosed := make(chan struct{})
+	writeDone := make(chan struct{})
 	closeTransport := sync.OnceFunc(func() {
 		close(transportClosed)
 	})
@@ -325,15 +334,24 @@ func newUDPConnection(c net.Conn) *Connection {
 		reliableReady: reliableReady,
 		closed:        closed,
 		peerClosed:    transportClosed,
+		writeDone:     writeDone,
 		uuid:          uuid.New(),
 	}
 	conn.lastRecv.Store(now.UnixNano())
 	acks := make(chan uint32, 1)
 	go func() {
-		defer closeTransport()
+		defer func() {
+			select {
+			case <-closed:
+				// writeUDP owns closing transportClosed after flushing on local Close().
+			default:
+				closeTransport()
+			}
+		}()
 		readUDPWithActivity(c, inReliable, inUnreliable, acks, closed, transportClosed, &conn.lastRecv)
 	}()
 	go func() {
+		defer close(writeDone)
 		defer closeTransport()
 		writeUDP(c, outReliable, outUnreliable, acks, reliableReady, closed, transportClosed)
 	}()
@@ -530,7 +548,14 @@ func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks 
 
 func readUDPWithActivity(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks chan<- uint32, closed <-chan struct{}, peerClosed <-chan struct{}, lastRecv *atomic.Int64) {
 	// Read
-	defer c.Close()
+	defer func() {
+		select {
+		case <-closed:
+			// Local Close() coordinates closing c after writeUDP finishes flushing.
+		default:
+			c.Close()
+		}
+	}()
 
 	defer close(reliableOut)
 	defer close(unreliableOut)
@@ -704,6 +729,72 @@ func writeReliableFragment(c net.Conn, sendBuf *bytes.Buffer, reliableMsg []byte
 	return err
 }
 
+func writeUnreliableMsg(c net.Conn, sendBuf *bytes.Buffer, data []byte, seq *uint32) error {
+	if len(data) < 1 {
+		return nil
+	}
+	// first byte of msg indicates unreliable (2); do not send this byte out
+	// 8 byte 'header' + data
+	length := len(data) - 1 /*reliable bit*/ + 8 /*net header*/
+	if length > maxMessage || length > NETFLAG_LENGTH_MASK {
+		log.Printf("Unreliable message too large: %d bytes (max %d)", len(data)-1, maxMessage-8)
+		return nil
+	}
+	sendBuf.Reset()
+	binary.Write(sendBuf, binary.BigEndian, uint32(length|NETFLAG_UNRELIABLE))
+	binary.Write(sendBuf, binary.BigEndian, *seq)
+	*seq++
+	sendBuf.Write(data[1:])
+	// keep all in one write operation
+	_, err := c.Write(sendBuf.Bytes())
+	return err
+}
+
+func flushPendingWrites(c net.Conn, sendBuf *bytes.Buffer, reliableIn <-chan msg, unreliableIn <-chan msg, reliableInFlight bool, sendSequence *uint32, unreliableSequence *uint32) {
+	deadlineSet := false
+	setDeadline := func() {
+		if deadlineSet {
+			return
+		}
+		deadlineSet = true
+		if timeout := getCloseFlushTimeout(); timeout > 0 {
+			_ = c.SetWriteDeadline(time.Now().Add(timeout))
+		}
+	}
+
+	if !reliableInFlight {
+		select {
+		case m, isOpen := <-reliableIn:
+			if isOpen && len(m.data) >= 1 {
+				setDeadline()
+				if err := writeReliableFragment(c, sendBuf, m.data[1:], *sendSequence); err != nil {
+					return
+				}
+				*sendSequence++
+			}
+		default:
+		}
+	}
+
+	for {
+		select {
+		case m, isOpen := <-unreliableIn:
+			if !isOpen {
+				return
+			}
+			if len(m.data) < 1 {
+				continue
+			}
+			setDeadline()
+			if err := writeUnreliableMsg(c, sendBuf, m.data, unreliableSequence); err != nil {
+				return
+			}
+		default:
+			return
+		}
+	}
+}
+
 func writeUDP(c net.Conn, reliableIn <-chan msg, unreliableIn <-chan msg, acks <-chan uint32, reliableReady chan<- struct{}, closed <-chan struct{}, peerClosed <-chan struct{}) {
 	retryInterval, maxResends := reliableRetryConfig()
 	unreliableSequence := uint32(0)
@@ -725,11 +816,22 @@ func writeUDP(c net.Conn, reliableIn <-chan msg, unreliableIn <-chan msg, acks <
 		// handle ack
 		select {
 		case <-closed:
+			flushPendingWrites(c, &sendBuf, reliableIn, unreliableIn, reliableInFlight, &sendSequence, &unreliableSequence)
 			return
 		case <-peerClosed:
+			select {
+			case <-closed:
+				flushPendingWrites(c, &sendBuf, reliableIn, unreliableIn, reliableInFlight, &sendSequence, &unreliableSequence)
+			default:
+			}
 			return
 		case sequence, ok := <-acks:
 			if !ok {
+				select {
+				case <-closed:
+					flushPendingWrites(c, &sendBuf, reliableIn, unreliableIn, reliableInFlight, &sendSequence, &unreliableSequence)
+				default:
+				}
 				return
 			}
 			if sequence != sendSequence-1 {
@@ -806,24 +908,7 @@ func writeUDP(c net.Conn, reliableIn <-chan msg, unreliableIn <-chan msg, acks <
 			if !isOpen {
 				return
 			}
-			if len(m.data) < 1 {
-				continue
-			}
-			// first byte of msg indicates unreliable (2); do not send this byte out
-			// 8 byte 'header' + data
-			length := len(m.data) - 1 /*reliable bit*/ + 8 /*net header*/
-			if length > maxMessage || length > NETFLAG_LENGTH_MASK {
-				log.Printf("Unreliable message too large: %d bytes (max %d)", len(m.data)-1, maxMessage-8)
-				continue
-			}
-			sendBuf.Reset()
-			binary.Write(&sendBuf, binary.BigEndian, uint32(length|NETFLAG_UNRELIABLE))
-			binary.Write(&sendBuf, binary.BigEndian, uint32(unreliableSequence))
-			unreliableSequence++
-			sendBuf.Write(m.data[1:])
-			// keep all in one write operation
-			_, err := c.Write(sendBuf.Bytes())
-			if err != nil {
+			if err := writeUnreliableMsg(c, &sendBuf, m.data, &unreliableSequence); err != nil {
 				log.Printf("Write failed: %v", err)
 				return
 			}
@@ -1019,6 +1104,16 @@ func (c *Connection) Close() {
 	c.closeOnce.Do(func() {
 		if c.closed != nil {
 			close(c.closed)
+		}
+		if c.writeDone != nil {
+			if timeout := getCloseFlushTimeout(); timeout > 0 {
+				timer := time.NewTimer(timeout)
+				select {
+				case <-c.writeDone:
+				case <-timer.C:
+				}
+				timer.Stop()
+			}
 		}
 		if c.con != nil {
 			c.con.Close()
