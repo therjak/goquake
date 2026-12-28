@@ -2256,3 +2256,14 @@ func TestHandShakeRetriesOnDroppedConnect(t *testing.T) {
 		t.Fatalf("raddr.Port = %d, want %d", raddr.Port, port+1)
 	}
 }
+
+func TestConnectionAddressNonUDPConn(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+	conn := newUDPConnection(c1)
+	defer conn.Close()
+
+	if got := conn.Address(); got != "pipe" {
+		t.Fatalf("conn.Address() = %q, want %q", got, "pipe")
+	}
+}
