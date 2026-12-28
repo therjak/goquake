@@ -53,3 +53,16 @@ func TestCvarToggle(t *testing.T) {
 		}
 	}
 }
+
+func TestCvarNonFiniteValues(t *testing.T) {
+	for _, s := range []string{"nan", "NaN", "inf", "+inf", "-inf", "Infinity", "1e100"} {
+		cv := New("test", "42", NONE)
+		cv.SetByString(s)
+		if got := cv.Value(); got != 0 {
+			t.Errorf("SetByString(%q): Value() = %v, want 0", s, got)
+		}
+		if cv.Bool() {
+			t.Errorf("SetByString(%q): Bool() = true, want false", s)
+		}
+	}
+}

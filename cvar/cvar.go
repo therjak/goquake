@@ -5,6 +5,7 @@ package cvar
 import (
 	"fmt"
 	"log/slog"
+	"math"
 	"sort"
 	"strconv"
 
@@ -76,8 +77,12 @@ func (cv *Cvar) SetByString(s string) {
 		return
 	}
 	cv.stringValue = s
-	pf, _ := strconv.ParseFloat(cv.stringValue, 32)
-	cv.value = float32(pf)
+	pf, err := strconv.ParseFloat(cv.stringValue, 32)
+	if err != nil || math.IsNaN(pf) || math.IsInf(pf, 0) {
+		cv.value = 0
+	} else {
+		cv.value = float32(pf)
+	}
 	if cv.callback != nil {
 		cv.callback(cv)
 	}

@@ -518,6 +518,9 @@ func TestServerTickRateCvar(t *testing.T) {
 		{"sv_tickrate -5", 10},
 		{"sv_tickrate 5", 10},
 		{"sv_tickrate 5000", 1000},
+		{"sv_tickrate nan", 10},
+		{"sv_tickrate inf", 10},
+		{"sv_tickrate -inf", 10},
 	}
 	for _, tc := range cases {
 		s.EnqueueCommand(tc.cmd)
