@@ -80,7 +80,6 @@ var (
 )
 
 func init() {
-	cvars.GlTextureMode.SetByString(glModes[textureManager.glModeIndex].name)
 	cvars.GlTextureAnisotropy.SetCallback(func(cv *cvar.Cvar) {
 		textureManager.anisotropyCallback(cv)
 	})

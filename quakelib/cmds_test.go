@@ -456,3 +456,21 @@ func TestCvarListForwardsToServer(t *testing.T) {
 		t.Errorf("expected server cvar sv_tickrate in cvarlist output, got:\n%s", logged)
 	}
 }
+
+func TestResetGlTextureModeRestoresDefault(t *testing.T) {
+	orig := cvars.GlTextureMode.String()
+	t.Cleanup(func() { cvars.GlTextureMode.SetByString(orig) })
+
+	cvars.GlTextureMode.SetByString("GL_NEAREST")
+	if got := cvars.GlTextureMode.String(); got != "GL_NEAREST" {
+		t.Fatalf("GlTextureMode = %q, want %q", got, "GL_NEAREST")
+	}
+
+	cmdBuf.AddText("reset gl_texturemode\n")
+	if err := cmdBuf.Execute(); err != nil {
+		t.Fatalf("cmdBuf.Execute() err = %v", err)
+	}
+	if got := cvars.GlTextureMode.String(); got != "GL_LINEAR_MIPMAP_LINEAR" {
+		t.Errorf("after reset: GlTextureMode = %q, want %q", got, "GL_LINEAR_MIPMAP_LINEAR")
+	}
+}
