@@ -212,7 +212,7 @@ func readFrame(buf io.Reader, modName string, index int) (*Frame, error) {
 		return nil, err
 	}
 	rgba := palette.Table.Convert(data)
-	palette.AlphaEdgeFix(f.Width, f.Height, rgba)
+	palette.AlphaEdgeFixClamp(f.Width, f.Height, rgba)
 	flags := texture.TexPrefPad | texture.TexPrefAlpha | texture.TexPrefNoPicMip
 	name := fmt.Sprintf("%s:frame%d", modName, index)
 	out.Texture = texture.NewTexture(f.Width, f.Height, flags, name, texture.ColorTypeRGBA, rgba)
