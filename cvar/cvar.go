@@ -110,7 +110,7 @@ func (cv *Cvar) SetValue(value float32) {
 }
 
 func (cv *Cvar) Toggle() {
-	if cv.String() == "1" {
+	if cv.Bool() {
 		cv.SetByString("0")
 	} else {
 		cv.SetByString("1")
@@ -118,7 +118,7 @@ func (cv *Cvar) Toggle() {
 }
 
 func (cv *Cvar) Bool() bool {
-	return cv.stringValue != "0"
+	return cv.value != 0
 }
 
 func New(name, value string, flags flag) *Cvar {
