@@ -52,11 +52,32 @@ type msg struct {
 }
 
 var (
-	netMu          sync.RWMutex
-	loopAcceptChan = make(chan *Connection, 4)
-	port           = 26000
-	address        string
+	netMu              sync.RWMutex
+	loopAcceptChan     = make(chan *Connection, 4)
+	port               = 26000
+	address            string
+	messageTimeout     = 300 * time.Second
+	resendInterval     = time.Second
+	maxReliableResends = 30
 )
+
+func MessageTimeout() time.Duration {
+	netMu.RLock()
+	defer netMu.RUnlock()
+	return messageTimeout
+}
+
+func SetMessageTimeout(d time.Duration) {
+	netMu.Lock()
+	defer netMu.Unlock()
+	messageTimeout = d
+}
+
+func reliableRetryConfig() (time.Duration, int) {
+	netMu.RLock()
+	defer netMu.RUnlock()
+	return resendInterval, maxReliableResends
+}
 
 func Port() int {
 	netMu.RLock()
@@ -466,6 +487,9 @@ func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks 
 	defer close(unreliableOut)
 	defer close(acks)
 
+	idleTimeout := MessageTimeout()
+	resetDeadline := true
+
 	unreliableSequence := uint32(0)
 	receiveSequence := uint32(0)
 	var reliableBuf bytes.Buffer
@@ -474,9 +498,18 @@ func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks 
 	reliableBuf.WriteByte(1)
 	b := make([]byte, maxMessage)
 	for {
+		if resetDeadline && idleTimeout > 0 {
+			if err := c.SetReadDeadline(time.Now().Add(idleTimeout)); err != nil {
+				log.Printf("SetReadDeadline failed: %v", err)
+				return
+			}
+			resetDeadline = false
+		}
 		i, err := c.Read(b)
 		if err != nil {
-			if err != io.EOF {
+			if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
+				log.Printf("Connection timed out after %v", idleTimeout)
+			} else if err != io.EOF {
 				log.Printf("Read failed: %v", err)
 			}
 			return
@@ -501,6 +534,7 @@ func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks 
 		if flags&NETFLAG_CTL != 0 {
 			continue
 		} else if flags&NETFLAG_UNRELIABLE != 0 {
+			resetDeadline = true
 			if sequence < unreliableSequence {
 				// Got a stale datagram
 				continue
@@ -533,6 +567,7 @@ func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks 
 			}
 			continue
 		} else if flags&NETFLAG_ACK != 0 {
+			resetDeadline = true
 			select {
 			case acks <- sequence:
 			case <-closed:
@@ -542,6 +577,7 @@ func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks 
 			}
 			continue
 		} else if flags&NETFLAG_DATA != 0 {
+			resetDeadline = true
 			if sequence == receiveSequence && (reliableBuf.Len()-1)+reader.Len() > MAX_MSGLEN {
 				log.Printf("Reliable message exceeded MAX_MSGLEN (%d)", MAX_MSGLEN)
 				return
@@ -595,18 +631,18 @@ func writeReliableFragment(c net.Conn, sendBuf *bytes.Buffer, reliableMsg []byte
 }
 
 func writeUDP(c net.Conn, reliableIn <-chan msg, unreliableIn <-chan msg, acks <-chan uint32, reliableReady chan<- struct{}, closed <-chan struct{}, peerClosed <-chan struct{}) {
+	retryInterval, maxResends := reliableRetryConfig()
 	unreliableSequence := uint32(0)
 	sendSequence := uint32(0)
 	ackSequence := uint32(0)
 	var reliableMsg []byte
 	reliableInFlight := false
+	resendCount := 0
 	var sendBuf bytes.Buffer
 	defer c.Close()
-	resendTimer := time.NewTimer(time.Second)
+	resendTimer := time.NewTimer(retryInterval)
 	defer resendTimer.Stop()
-	if !resendTimer.Stop() {
-		<-resendTimer.C
-	}
+	resendTimer.Stop()
 	for {
 		var relIn <-chan msg
 		if !reliableInFlight {
@@ -640,11 +676,8 @@ func writeUDP(c net.Conn, reliableIn <-chan msg, unreliableIn <-chan msg, acks <
 			} else {
 				reliableMsg = reliableMsg[:0]
 			}
-			if !resendTimer.Stop() {
-				if len(resendTimer.C) != 0 {
-					<-resendTimer.C
-				}
-			}
+			resendTimer.Stop()
+			resendCount = 0
 			if len(reliableMsg) != 0 {
 				// Previous fragment was acked; send next fragment.
 				if err := writeReliableFragment(c, &sendBuf, reliableMsg, sendSequence); err != nil {
@@ -652,7 +685,7 @@ func writeUDP(c net.Conn, reliableIn <-chan msg, unreliableIn <-chan msg, acks <
 					return
 				}
 				sendSequence++
-				resendTimer.Reset(time.Second)
+				resendTimer.Reset(retryInterval)
 				continue
 			}
 			reliableInFlight = false
@@ -665,11 +698,16 @@ func writeUDP(c net.Conn, reliableIn <-chan msg, unreliableIn <-chan msg, acks <
 			if !reliableInFlight {
 				continue
 			}
+			if maxResends > 0 && resendCount >= maxResends {
+				log.Printf("Reliable message timed out after %d resends", resendCount)
+				return
+			}
+			resendCount++
 			if err := writeReliableFragment(c, &sendBuf, reliableMsg, sendSequence-1); err != nil {
 				log.Printf("Write failed: %v", err)
 				return
 			}
-			resendTimer.Reset(time.Second)
+			resendTimer.Reset(retryInterval)
 
 		case m, isOpen := <-relIn:
 			if !isOpen {
@@ -681,13 +719,14 @@ func writeUDP(c net.Conn, reliableIn <-chan msg, unreliableIn <-chan msg, acks <
 			// first byte of msg indicates reliable (1); do not send this byte out
 			reliableMsg = m.data[1:]
 			reliableInFlight = true
+			resendCount = 0
 
 			if err := writeReliableFragment(c, &sendBuf, reliableMsg, sendSequence); err != nil {
 				log.Printf("Write failed: %v", err)
 				return
 			}
 			sendSequence++
-			resendTimer.Reset(time.Second)
+			resendTimer.Reset(retryInterval)
 
 		case m, isOpen := <-unreliableIn:
 			if !isOpen {
