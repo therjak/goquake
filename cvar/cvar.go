@@ -365,7 +365,7 @@ func (c *Cvars) reset() func(a cbuf.Arguments) error {
 func (c *Cvars) resetAll() func(_ cbuf.Arguments) error {
 	return func(_ cbuf.Arguments) error {
 		// bail if args not empty?
-		for _, cv := range *c {
+		for _, cv := range c.All() {
 			cv.Reset()
 		}
 		return nil
@@ -375,7 +375,7 @@ func (c *Cvars) resetAll() func(_ cbuf.Arguments) error {
 func (c *Cvars) resetCfg() func(_ cbuf.Arguments) error {
 	return func(_ cbuf.Arguments) error {
 		// bail if args not empty?
-		for _, cv := range *c {
+		for _, cv := range c.All() {
 			if cv.Archive() {
 				cv.Reset()
 			}

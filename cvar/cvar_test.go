@@ -379,3 +379,67 @@ func TestCvarInc(t *testing.T) {
 		t.Errorf("big.String() after overflow = %q, want %q", got, "3e38")
 	}
 }
+
+func TestCvarResetAllAndResetCfgDeterministicOrder(t *testing.T) {
+	cvs := make(Cvars)
+	cs := cmd.New()
+	if err := cvs.Commands(cs); err != nil {
+		t.Fatalf("Commands() err = %v", err)
+	}
+	var cb cbuf.CommandBuffer
+	cb.SetCommandExecutors([]cbuf.Efunc{
+		cs.Execute(),
+		cvs.Execute(),
+	})
+
+	var order []string
+	record := func(cv *Cvar) {
+		order = append(order, cv.Name())
+	}
+
+	cVars := []*Cvar{
+		New("z_arch", "1", ARCHIVE),
+		New("m_nonarch", "2", NONE),
+		New("a_arch", "3", ARCHIVE),
+		New("b_nonarch", "4", NONE),
+	}
+	for _, cv := range cVars {
+		if err := cvs.Add(cv); err != nil {
+			t.Fatalf("Add(%s) err = %v", cv.Name(), err)
+		}
+		cv.SetByString("99")
+		cv.SetCallback(record)
+	}
+
+	// resetcfg should reset only archived cvars in sorted order.
+	cb.AddText("resetcfg\n")
+	if err := cb.Execute(); err != nil {
+		t.Fatalf("cb.Execute(resetcfg) err = %v", err)
+	}
+	wantCfgOrder := []string{"a_arch", "z_arch"}
+	if len(order) != len(wantCfgOrder) || order[0] != wantCfgOrder[0] || order[1] != wantCfgOrder[1] {
+		t.Fatalf("resetcfg callback order = %v, want %v", order, wantCfgOrder)
+	}
+	if cVars[1].String() != "99" || cVars[3].String() != "99" {
+		t.Errorf("resetcfg modified non-archived cvars: m_nonarch=%q b_nonarch=%q", cVars[1].String(), cVars[3].String())
+	}
+
+	// Dirty all cvars again and test resetall order.
+	for _, cv := range cVars {
+		cv.SetByString("88")
+	}
+	order = nil
+	cb.AddText("resetall\n")
+	if err := cb.Execute(); err != nil {
+		t.Fatalf("cb.Execute(resetall) err = %v", err)
+	}
+	wantAllOrder := []string{"a_arch", "b_nonarch", "m_nonarch", "z_arch"}
+	if len(order) != len(wantAllOrder) {
+		t.Fatalf("resetall callback order = %v, want %v", order, wantAllOrder)
+	}
+	for i := range wantAllOrder {
+		if order[i] != wantAllOrder[i] {
+			t.Fatalf("resetall callback order = %v, want %v", order, wantAllOrder)
+		}
+	}
+}
