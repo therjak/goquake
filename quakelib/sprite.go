@@ -93,8 +93,8 @@ func (r *qRenderer) DrawSpriteModel(e *Entity, m *spr.Model) {
 	case spr.SPR_VP_PARALLEL_ORIENTED:
 		angle := piDiv180 * e.Angles[ROLL]
 		s, c := math32.Sincos(angle)
-		sUp = vec.Add(vec.Scale(c, qRefreshRect.viewRight), vec.Scale(s, qRefreshRect.viewUp))
-		sRight = vec.Add(vec.Scale(-s, qRefreshRect.viewRight), vec.Scale(c, qRefreshRect.viewUp))
+		sRight = vec.Add(vec.Scale(c, qRefreshRect.viewRight), vec.Scale(s, qRefreshRect.viewUp))
+		sUp = vec.Add(vec.Scale(-s, qRefreshRect.viewRight), vec.Scale(c, qRefreshRect.viewUp))
 	}
 
 	if sprite.Type == spr.SPR_ORIENTED {
