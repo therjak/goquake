@@ -774,6 +774,18 @@ const (
 	LocalAddress = "LOCAL"
 )
 
+func MaxClients() int {
+	netMu.RLock()
+	defer netMu.RUnlock()
+	return maxClients
+}
+
+func SetMaxClients(n int) {
+	netMu.Lock()
+	defer netMu.Unlock()
+	maxClients = n
+}
+
 func localConnect() (*Connection, error) {
 	now := time.Now()
 	c2sReliable := make(chan msg, chanBufLength)
@@ -806,6 +818,10 @@ func localConnect() (*Connection, error) {
 		uuid:          uuid.New(),
 	}
 	netMu.Lock()
+	if len(conuuids) >= maxClients {
+		netMu.Unlock()
+		return nil, fmt.Errorf("server is full")
+	}
 	conuuids[loopServer.uuid] = loopServer
 	netMu.Unlock()
 	select {
@@ -888,17 +904,25 @@ func CheckNewConnections() *Connection {
 			newConn.Close()
 			return nil
 		}
-		if _, err := req.conn.WriteToUDP(makeAcceptPacket(laddr.Port), req.addr); err != nil {
-			log.Printf("Error sending CCREP_ACCEPT to %v: %v", req.addr, err)
-			newConn.Close()
-			return nil
-		}
-
 		client := newUDPConnection(newConn)
 
 		netMu.Lock()
+		if len(conuuids) >= maxClients {
+			netMu.Unlock()
+			client.Close()
+			if _, err := req.conn.WriteToUDP(serverFullError, req.addr); err != nil {
+				log.Printf("Error sending serverFullError to %v: %v", req.addr, err)
+			}
+			return nil
+		}
 		conuuids[client.uuid] = client
 		netMu.Unlock()
+
+		if _, err := req.conn.WriteToUDP(makeAcceptPacket(laddr.Port), req.addr); err != nil {
+			log.Printf("Error sending CCREP_ACCEPT to %v: %v", req.addr, err)
+			client.Close()
+			return nil
+		}
 		return client
 
 	default:
