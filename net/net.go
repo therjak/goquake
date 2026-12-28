@@ -535,6 +535,21 @@ func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks 
 	var reliableBuf bytes.Buffer
 	var unreliableBuf bytes.Buffer
 	var ack bytes.Buffer
+	sendAck := func(seq uint32) bool {
+		ack.Reset()
+		binary.Write(&ack, binary.BigEndian, uint32(8|NETFLAG_ACK))
+		binary.Write(&ack, binary.BigEndian, seq)
+		if _, err := c.Write(ack.Bytes()); err != nil {
+			select {
+			case <-closed:
+			case <-peerClosed:
+			default:
+				log.Printf("ACK write failed: %v", err)
+			}
+			return false
+		}
+		return true
+	}
 	reliableBuf.WriteByte(1)
 	b := make([]byte, maxMessage)
 	for {
@@ -624,10 +639,9 @@ func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks 
 			resetDeadline = true
 			if sequence != receiveSequence {
 				// Duplicate of an already-received packet; re-ACK without re-delivering.
-				ack.Reset()
-				binary.Write(&ack, binary.BigEndian, uint32(8|NETFLAG_ACK))
-				binary.Write(&ack, binary.BigEndian, uint32(sequence))
-				c.Write(ack.Bytes())
+				if !sendAck(sequence) {
+					return
+				}
 				continue
 			}
 			if (reliableBuf.Len()-1)+reader.Len() > MAX_MSGLEN {
@@ -651,10 +665,9 @@ func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks 
 				reliableBuf.WriteByte(1)
 			}
 			receiveSequence++
-			ack.Reset()
-			binary.Write(&ack, binary.BigEndian, uint32(8|NETFLAG_ACK))
-			binary.Write(&ack, binary.BigEndian, uint32(sequence))
-			c.Write(ack.Bytes())
+			if !sendAck(sequence) {
+				return
+			}
 			continue
 		}
 	}
