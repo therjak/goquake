@@ -100,7 +100,10 @@ type Frame struct {
 	Texture  *texture.Texture
 }
 
-const maxSpriteDimension = 4096
+const (
+	maxSpriteDimension = 4096
+	maxSpriteFrames    = 4096
+)
 
 func load(name string, buf io.Reader) (*Model, error) {
 	mod := &Model{
@@ -169,7 +172,7 @@ func load(name string, buf io.Reader) (*Model, error) {
 }
 
 func readSingleFrame(buf io.Reader, name string, index int) (*RawFrame, error) {
-	f, err := readFrame(buf, name, index)
+	f, err := readFrame(buf, fmt.Sprintf("%s:frame%d", name, index))
 	if err != nil {
 		return nil, err
 	}
@@ -180,25 +183,44 @@ func readSingleFrame(buf io.Reader, name string, index int) (*RawFrame, error) {
 }
 
 func readFrameGroup(buf io.Reader, name string, index int) (*RawFrame, error) {
-	// See: Mod_LoadSpriteGroup
-	// read int32 as numframes
-	// read [numframes]float32 as intervals
-	// check all interval > 0
-	// for numframes
-	//   read frame
-	//   frame.interval = intervals[numframe]
-	//   r.Frames = append(r.Frames, frame)
-	return nil, fmt.Errorf("readFrameGroup: not implemented")
+	var numFrames int32
+	if err := binary.Read(buf, binary.LittleEndian, &numFrames); err != nil {
+		return nil, err
+	}
+	if numFrames < 1 || numFrames > maxSpriteFrames {
+		return nil, fmt.Errorf("readFrameGroup: invalid # of frames %d for %s", numFrames, name)
+	}
+	intervals := make([]float32, numFrames)
+	if err := binary.Read(buf, binary.LittleEndian, intervals); err != nil {
+		return nil, err
+	}
+	for i, iv := range intervals {
+		if iv <= 0 || math32.IsNaN(iv) || math32.IsInf(iv, 0) {
+			return nil, fmt.Errorf("readFrameGroup: invalid interval %v at index %d for %s", iv, i, name)
+		}
+	}
+	r := &RawFrame{
+		Frames: make([]*Frame, 0, numFrames),
+	}
+	for i := range numFrames {
+		f, err := readFrame(buf, fmt.Sprintf("%s:frame%d_%d", name, index, i))
+		if err != nil {
+			return nil, err
+		}
+		f.interval = intervals[i]
+		r.Frames = append(r.Frames, f)
+	}
+	return r, nil
 }
 
-func readFrame(buf io.Reader, modName string, index int) (*Frame, error) {
+func readFrame(buf io.Reader, frameName string) (*Frame, error) {
 	var f frame
 	err := binary.Read(buf, binary.LittleEndian, &f)
 	if err != nil {
 		return nil, err
 	}
 	if f.Width <= 0 || f.Height <= 0 || f.Width > maxSpriteDimension || f.Height > maxSpriteDimension {
-		return nil, fmt.Errorf("readFrame: invalid frame dimensions %dx%d for %s", f.Width, f.Height, modName)
+		return nil, fmt.Errorf("readFrame: invalid frame dimensions %dx%d for %s", f.Width, f.Height, frameName)
 	}
 	out := &Frame{
 		Up:    float32(f.Origin[1]),
@@ -214,7 +236,6 @@ func readFrame(buf io.Reader, modName string, index int) (*Frame, error) {
 	rgba := palette.Table.Convert(data)
 	palette.AlphaEdgeFixClamp(f.Width, f.Height, rgba)
 	flags := texture.TexPrefPad | texture.TexPrefAlpha | texture.TexPrefNoPicMip
-	name := fmt.Sprintf("%s:frame%d", modName, index)
-	out.Texture = texture.NewTexture(f.Width, f.Height, flags, name, texture.ColorTypeRGBA, rgba)
+	out.Texture = texture.NewTexture(f.Width, f.Height, flags, frameName, texture.ColorTypeRGBA, rgba)
 	return out, nil
 }

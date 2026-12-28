@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"testing"
 	"testing/iotest"
 
@@ -83,7 +84,7 @@ func TestReadFrameShortReads(t *testing.T) {
 	}
 	buf.Write(pixels)
 
-	got, err := readFrame(iotest.OneByteReader(&buf), "test.spr", 0)
+	got, err := readFrame(iotest.OneByteReader(&buf), "test.spr:frame0")
 	if err != nil {
 		t.Fatalf("readFrame with OneByteReader failed: %v", err)
 	}
@@ -107,7 +108,7 @@ func TestReadFrameTruncatedData(t *testing.T) {
 	}
 	buf.Write([]byte{1, 2, 3})
 
-	_, err := readFrame(&buf, "test.spr", 0)
+	_, err := readFrame(&buf, "test.spr:frame0")
 	if !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Errorf("got err %v, want %v", err, io.ErrUnexpectedEOF)
 	}
@@ -139,7 +140,7 @@ func TestReadFrameInvalidDimensions(t *testing.T) {
 			if err := binary.Write(&buf, binary.LittleEndian, f); err != nil {
 				t.Fatalf("binary.Write: %v", err)
 			}
-			if _, err := readFrame(&buf, "test.spr", 0); err == nil {
+			if _, err := readFrame(&buf, "test.spr:frame0"); err == nil {
 				t.Errorf("expected error for dimensions %dx%d, got nil", tc.width, tc.height)
 			}
 		})
@@ -201,4 +202,85 @@ func TestLoadValidation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLoadFrameGroup(t *testing.T) {
+	var buf bytes.Buffer
+	h := header{
+		Name:       [4]byte{'I', 'D', 'S', 'P'},
+		Version:    spriteVersion,
+		Typ:        int32(SPR_VP_PARALLEL),
+		MaxWidth:   4,
+		MaxHeight:  4,
+		FrameCount: 1,
+		SyncType:   ST_SYNC,
+	}
+	_ = binary.Write(&buf, binary.LittleEndian, h)
+	_ = binary.Write(&buf, binary.LittleEndian, SPR_GROUP)
+	_ = binary.Write(&buf, binary.LittleEndian, int32(2))
+	_ = binary.Write(&buf, binary.LittleEndian, []float32{0.25, 0.75})
+	_ = binary.Write(&buf, binary.LittleEndian, frame{Origin: [2]int32{-1, 1}, Width: 2, Height: 2})
+	buf.Write([]byte{1, 2, 3, 4})
+	_ = binary.Write(&buf, binary.LittleEndian, frame{Origin: [2]int32{-2, 2}, Width: 4, Height: 4})
+	buf.Write(make([]byte, 16))
+
+	mod, err := load("group.spr", &buf)
+	if err != nil {
+		t.Fatalf("load failed: %v", err)
+	}
+	if len(mod.Data.Frames) != 1 {
+		t.Fatalf("got %d raw frames, want 1", len(mod.Data.Frames))
+	}
+	rf := mod.Data.Frames[0]
+	if len(rf.Frames) != 2 {
+		t.Fatalf("got %d group frames, want 2", len(rf.Frames))
+	}
+	if rf.Frames[0].Texture.Name() == rf.Frames[1].Texture.Name() {
+		t.Errorf("group subframe textures share name %q", rf.Frames[0].Texture.Name())
+	}
+	if rf.Frame(0.1) != rf.Frames[0] {
+		t.Errorf("Frame(0.1) did not return subframe 0")
+	}
+	if rf.Frame(0.5) != rf.Frames[1] {
+		t.Errorf("Frame(0.5) did not return subframe 1")
+	}
+	if rf.Frame(0.8) != rf.Frames[0] {
+		t.Errorf("Frame(0.8) did not wrap to subframe 0")
+	}
+}
+
+func TestReadFrameGroupInvalid(t *testing.T) {
+	t.Run("zero frames", func(t *testing.T) {
+		var buf bytes.Buffer
+		_ = binary.Write(&buf, binary.LittleEndian, int32(0))
+		if _, err := readFrameGroup(&buf, "bad.spr", 0); err == nil {
+			t.Error("expected error for 0 frames, got nil")
+		}
+	})
+
+	t.Run("negative frames", func(t *testing.T) {
+		var buf bytes.Buffer
+		_ = binary.Write(&buf, binary.LittleEndian, int32(-2))
+		if _, err := readFrameGroup(&buf, "bad.spr", 0); err == nil {
+			t.Error("expected error for negative frames, got nil")
+		}
+	})
+
+	t.Run("non-positive interval", func(t *testing.T) {
+		var buf bytes.Buffer
+		_ = binary.Write(&buf, binary.LittleEndian, int32(2))
+		_ = binary.Write(&buf, binary.LittleEndian, []float32{0.1, 0.0})
+		if _, err := readFrameGroup(&buf, "bad.spr", 0); err == nil {
+			t.Error("expected error for zero interval, got nil")
+		}
+	})
+
+	t.Run("NaN interval", func(t *testing.T) {
+		var buf bytes.Buffer
+		_ = binary.Write(&buf, binary.LittleEndian, int32(1))
+		_ = binary.Write(&buf, binary.LittleEndian, float32(math.NaN()))
+		if _, err := readFrameGroup(&buf, "bad.spr", 0); err == nil {
+			t.Error("expected error for NaN interval, got nil")
+		}
+	})
 }
