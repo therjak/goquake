@@ -69,6 +69,9 @@ func (r *qRenderer) DrawSpriteModel(e *Entity, m *spr.Model) {
 
 	sprite := m.Data
 	frame := sprite.Frames[cf].Frame(t)
+	if frame == nil {
+		return
+	}
 
 	var sUp, sRight vec.Vec3
 	switch sprite.Type {

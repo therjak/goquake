@@ -42,6 +42,29 @@ func TestRawFrameInterval(t *testing.T) {
 			t.Errorf("Frame(%v) = %v, want %v", tc.t, got, tc.want)
 		}
 	}
+
+	t.Run("empty frames", func(t *testing.T) {
+		empty := &RawFrame{}
+		if got := empty.Frame(1.0); got != nil {
+			t.Errorf("empty.Frame(1.0) = %v, want nil", got)
+		}
+	})
+
+	t.Run("non-positive fullInterval", func(t *testing.T) {
+		a := &Frame{interval: 0}
+		b := &Frame{interval: 0}
+		zero := &RawFrame{Frames: []*Frame{a, b}}
+		if got := zero.Frame(1.0); got != a {
+			t.Errorf("zero.Frame(1.0) = %v, want first frame", got)
+		}
+
+		c := &Frame{interval: -1}
+		d := &Frame{interval: -2}
+		neg := &RawFrame{Frames: []*Frame{c, d}}
+		if got := neg.Frame(1.0); got != c {
+			t.Errorf("neg.Frame(1.0) = %v, want first frame", got)
+		}
+	})
 }
 
 func TestReadFrameShortReads(t *testing.T) {

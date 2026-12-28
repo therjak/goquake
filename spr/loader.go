@@ -70,12 +70,18 @@ type RawFrame struct {
 }
 
 func (r *RawFrame) Frame(t float32) *Frame {
+	if len(r.Frames) == 0 {
+		return nil
+	}
 	if len(r.Frames) == 1 {
 		// SPR_SINGLE
 		return r.Frames[0]
 	}
 	lastFrame := r.Frames[len(r.Frames)-1]
 	fullInterval := lastFrame.interval
+	if fullInterval <= 0 {
+		return r.Frames[0]
+	}
 	target := t - math32.Floor(t/fullInterval)*fullInterval
 	for _, f := range r.Frames {
 		if target < f.interval {
