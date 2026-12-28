@@ -734,7 +734,7 @@ func CheckNewConnections() *Connection {
 			return nil
 		}
 		if tooMany {
-			go req.conn.WriteToUDP([]byte(serverFullError), req.addr)
+			go req.conn.WriteToUDP(serverFullError, req.addr)
 			return nil
 		}
 
@@ -1049,11 +1049,19 @@ func stopListenLocked() {
 	}
 }
 
-const (
-	// CCREP_REJECT | 7+21 = x1d
-	versionError = "\x80\x00\x00\x1d\x82Incompatible version.\n\x00"
-	// CCREP_REJECT | 7+15 = x17
-	serverFullError = "\x80\x00\x00\x17\x82	Server is full.\n\x00"
+func makeRejectPacket(reason string) []byte {
+	length := 4 + 1 + len(reason) + 1
+	buf := make([]byte, length)
+	binary.BigEndian.PutUint32(buf[:4], NETFLAG_CTL|uint32(length))
+	buf[4] = CCREP_REJECT
+	copy(buf[5:], reason)
+	buf[length-1] = 0
+	return buf
+}
+
+var (
+	versionError    = makeRejectPacket("Incompatible version.\n")
+	serverFullError = makeRejectPacket("Server is full.\n")
 )
 
 func listenToNewClients(conn *net.UDPConn, listenChan chan<- listenRequest, stop <-chan struct{}) {
@@ -1116,7 +1124,7 @@ func listenToNewClients(conn *net.UDPConn, listenChan chan<- listenRequest, stop
 			}
 			if v != netProtocolVersion {
 				log.Printf("ProtoVersion: %v", v)
-				conn.WriteToUDP([]byte(versionError), addr)
+				conn.WriteToUDP(versionError, addr)
 				continue
 			}
 			// this is a much as we can verify from within this routine,
