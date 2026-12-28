@@ -1482,3 +1482,204 @@ func TestUDPEndToEndListenConnectExchange(t *testing.T) {
 		t.Fatalf("server got %q, want %q", got, "\x01ready")
 	}
 }
+
+func TestUDPReadIdleTimeout(t *testing.T) {
+	origTimeout := MessageTimeout()
+	SetMessageTimeout(150 * time.Millisecond)
+	defer SetMessageTimeout(origTimeout)
+
+	t.Run("valid_packet_extends_deadline", func(t *testing.T) {
+		c1, c2 := net.Pipe()
+		defer c2.Close()
+		conn := newUDPConnection(c1)
+		defer conn.Close()
+
+		// Valid activity before the deadline must keep the connection alive.
+		time.Sleep(75 * time.Millisecond)
+		var pkt bytes.Buffer
+		binary.Write(&pkt, binary.BigEndian, uint32(9|NETFLAG_UNRELIABLE))
+		binary.Write(&pkt, binary.BigEndian, uint32(0))
+		pkt.WriteByte(0x42)
+		if _, err := c2.Write(pkt.Bytes()); err != nil {
+			t.Fatalf("c2.Write failed: %v", err)
+		}
+
+		// Wait past the original 150ms mark (total ~170ms from start, ~95ms since last packet):
+		// connection should still be open because the packet extended the deadline.
+		time.Sleep(95 * time.Millisecond)
+		select {
+		case <-conn.peerClosed:
+			t.Fatal("connection timed out despite recent valid packet")
+		default:
+		}
+
+		// Now remain idle past the extended deadline; connection must close.
+		select {
+		case <-conn.peerClosed:
+		case <-time.After(time.Second):
+			t.Fatal("connection did not close after idle timeout")
+		}
+
+		if conn.CanSendMessage() {
+			t.Fatal("CanSendMessage = true after idle timeout")
+		}
+		if got := conn.SendMessage([]byte{1}); got != -1 {
+			t.Fatalf("SendMessage = %d, want -1", got)
+		}
+
+		// Buffered message before timeout is drained, then GetMessage returns error.
+		data, err := conn.GetMessage()
+		if err != nil {
+			t.Fatalf("GetMessage(buffered) unexpected err: %v", err)
+		}
+		if !bytes.Equal(data, []byte{2, 0x42}) {
+			t.Fatalf("GetMessage(buffered) = %x, want 0242", data)
+		}
+		if _, err := conn.GetMessage(); err == nil {
+			t.Fatal("GetMessage after idle timeout returned nil error")
+		}
+	})
+
+	t.Run("invalid_and_ctl_packets_do_not_extend_deadline", func(t *testing.T) {
+		c1, c2 := net.Pipe()
+		defer c2.Close()
+		conn := newUDPConnection(c1)
+		defer conn.Close()
+
+		var ctlPkt bytes.Buffer
+		binary.Write(&ctlPkt, binary.BigEndian, uint32(8|NETFLAG_CTL))
+		binary.Write(&ctlPkt, binary.BigEndian, uint32(0))
+
+		var badLenPkt bytes.Buffer
+		binary.Write(&badLenPkt, binary.BigEndian, uint32(99|NETFLAG_UNRELIABLE))
+		binary.Write(&badLenPkt, binary.BigEndian, uint32(0))
+
+		packets := [][]byte{
+			{0x01, 0x02, 0x03}, // too short (< 8 bytes)
+			badLenPkt.Bytes(),  // length mismatch
+			ctlPkt.Bytes(),     // control packet
+		}
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			ticker := time.NewTicker(30 * time.Millisecond)
+			defer ticker.Stop()
+			for i := 0; ; i++ {
+				select {
+				case <-conn.peerClosed:
+					return
+				case <-ticker.C:
+					_ = c2.SetWriteDeadline(time.Now().Add(50 * time.Millisecond))
+					if _, err := c2.Write(packets[i%len(packets)]); err != nil {
+						return
+					}
+				}
+			}
+		}()
+
+		select {
+		case <-conn.peerClosed:
+		case <-time.After(500 * time.Millisecond):
+			t.Fatal("connection stayed alive despite receiving only invalid/CTL packets")
+		}
+		<-done
+	})
+}
+
+func TestUDPWriteReliableResendAndTimeout(t *testing.T) {
+	netMu.Lock()
+	origInterval := resendInterval
+	origMaxResends := maxReliableResends
+	resendInterval = 50 * time.Millisecond
+	maxReliableResends = 2
+	netMu.Unlock()
+	defer func() {
+		netMu.Lock()
+		resendInterval = origInterval
+		maxReliableResends = origMaxResends
+		netMu.Unlock()
+	}()
+
+	t.Run("resends_until_acked", func(t *testing.T) {
+		c1, c2 := net.Pipe()
+		defer c2.Close()
+		conn := newUDPConnection(c1)
+		defer conn.Close()
+
+		if got := conn.SendMessage([]byte{0xde, 0xad}); got != 1 {
+			t.Fatalf("SendMessage = %d, want 1", got)
+		}
+
+		want := []byte{0, 0x09, 0, 10, 0, 0, 0, 0, 0xde, 0xad}
+		buf := make([]byte, 64)
+		// Initial send + 2 resends = 3 identical packets.
+		for attempt := range 3 {
+			if err := c2.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+				t.Fatalf("SetReadDeadline failed: %v", err)
+			}
+			n, err := c2.Read(buf)
+			if err != nil {
+				t.Fatalf("attempt %d read failed: %v", attempt, err)
+			}
+			if !bytes.Equal(buf[:n], want) {
+				t.Fatalf("attempt %d got %x, want %x", attempt, buf[:n], want)
+			}
+		}
+
+		// ACK after the final allowed resend; connection stays alive and becomes ready.
+		var ack bytes.Buffer
+		binary.Write(&ack, binary.BigEndian, uint32(8|NETFLAG_ACK))
+		binary.Write(&ack, binary.BigEndian, uint32(0))
+		if _, err := c2.Write(ack.Bytes()); err != nil {
+			t.Fatalf("c2.Write(ack) failed: %v", err)
+		}
+
+		deadline := time.Now().Add(time.Second)
+		for !conn.CanSendMessage() {
+			if time.Now().After(deadline) {
+				t.Fatal("CanSendMessage stayed false after ACK on resend")
+			}
+			time.Sleep(time.Millisecond)
+		}
+	})
+
+	t.Run("times_out_after_max_resends", func(t *testing.T) {
+		c1, c2 := net.Pipe()
+		defer c2.Close()
+		conn := newUDPConnection(c1)
+		defer conn.Close()
+
+		if got := conn.SendMessage([]byte{0xbe, 0xef}); got != 1 {
+			t.Fatalf("SendMessage = %d, want 1", got)
+		}
+
+		buf := make([]byte, 64)
+		// Drain initial send + maxReliableResends (2) resends without ACKing.
+		for attempt := range 3 {
+			if err := c2.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+				t.Fatalf("SetReadDeadline failed: %v", err)
+			}
+			if _, err := c2.Read(buf); err != nil {
+				t.Fatalf("attempt %d read failed: %v", attempt, err)
+			}
+		}
+
+		// Next resend timer expiry exceeds maxReliableResends and closes transport.
+		select {
+		case <-conn.peerClosed:
+		case <-time.After(time.Second):
+			t.Fatal("connection did not close after exceeding maxReliableResends")
+		}
+
+		if conn.CanSendMessage() {
+			t.Fatal("CanSendMessage = true after reliable timeout")
+		}
+		if got := conn.SendMessage([]byte{1}); got != -1 {
+			t.Fatalf("SendMessage = %d, want -1", got)
+		}
+		if _, err := conn.GetMessage(); err == nil {
+			t.Fatal("GetMessage after reliable timeout returned nil error")
+		}
+	})
+}
