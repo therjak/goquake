@@ -2178,3 +2178,81 @@ func TestListenToNewClientsShortControlPackets(t *testing.T) {
 		t.Fatal("timed out waiting for valid CCREQ_CONNECT after short control packets")
 	}
 }
+
+func TestResolveUDPAddrsUsesTimeoutContext(t *testing.T) {
+	origLookup := lookupIPAddr
+	origTimeout := resolveTimeout
+	defer func() {
+		lookupIPAddr = origLookup
+		resolveTimeout = origTimeout
+	}()
+	resolveTimeout = 200 * time.Millisecond
+
+	var hasDeadline bool
+	lookupIPAddr = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		_, hasDeadline = ctx.Deadline()
+		return []net.IPAddr{{IP: net.ParseIP("127.0.0.1")}}, nil
+	}
+
+	addrs, err := resolveUDPAddrs("example.invalid", 26000)
+	if err != nil {
+		t.Fatalf("resolveUDPAddrs failed: %v", err)
+	}
+	if !hasDeadline {
+		t.Fatal("lookupIPAddr did not receive a context with a deadline")
+	}
+	if len(addrs) != 1 || addrs[0].String() != "127.0.0.1:26000" {
+		t.Fatalf("got addrs %v, want [127.0.0.1:26000]", addrs)
+	}
+}
+
+func TestHandShakeRetriesOnDroppedConnect(t *testing.T) {
+	origTimeout := handshakeTimeout
+	origRetry := handshakeRetryInterval
+	defer func() {
+		handshakeTimeout = origTimeout
+		handshakeRetryInterval = origRetry
+	}()
+	handshakeTimeout = 500 * time.Millisecond
+	handshakeRetryInterval = 50 * time.Millisecond
+
+	srv, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("ListenUDP failed: %v", err)
+	}
+	defer srv.Close()
+	port := srv.LocalAddr().(*net.UDPAddr).Port
+
+	received := make(chan int, 1)
+	go func() {
+		buf := make([]byte, maxMessage)
+		count := 0
+		for count < 2 {
+			if err := srv.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+				break
+			}
+			n, raddr, err := srv.ReadFromUDP(buf)
+			if err != nil || n == 0 {
+				break
+			}
+			count++
+			if count == 2 {
+				_, _ = srv.WriteToUDP(makeAcceptReply(port+1), raddr)
+			}
+		}
+		received <- count
+	}()
+
+	conn, err := handShake("127.0.0.1", port)
+	if err != nil {
+		t.Fatalf("handShake failed after retry: %v", err)
+	}
+	defer conn.Close()
+
+	if count := <-received; count != 2 {
+		t.Fatalf("server received %d connect packets, want 2", count)
+	}
+	if raddr := conn.RemoteAddr().(*net.UDPAddr); raddr.Port != port+1 {
+		t.Fatalf("raddr.Port = %d, want %d", raddr.Port, port+1)
+	}
+}
