@@ -505,17 +505,8 @@ func shutdownInternal(onMainThread bool) {
 }
 
 func writeCvarVariables(w io.Writer) error {
-	for _, c := range commandVars.All() {
-		if c.Archive() {
-			if c.UserDefined() || c.SetA() {
-				if _, err := w.Write([]byte("seta ")); err != nil {
-					return err
-				}
-			}
-			if _, err := w.Write([]byte(fmt.Sprintf("%s \"%s\"\n", c.Name(), c.String()))); err != nil {
-				return err
-			}
-		}
+	if err := commandVars.WriteArchived(w); err != nil {
+		return err
 	}
 	return svTODO.WriteArchivedCvars(w)
 }

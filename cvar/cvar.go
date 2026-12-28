@@ -4,6 +4,7 @@ package cvar
 
 import (
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"sort"
@@ -146,6 +147,39 @@ func New(name, value string, flags flag) *Cvar {
 	// registered 1<<10, callback 1<<16
 
 	return cv
+}
+
+var configValueSanitizer = strings.NewReplacer("\"", "", "\r", "", "\n", "")
+
+func isValidConfigName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, r := range name {
+		if r <= ' ' || r == '"' || r == ';' {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *Cvars) WriteArchived(w io.Writer) error {
+	for _, cv := range c.All() {
+		if !cv.Archive() || !isValidConfigName(cv.Name()) {
+			continue
+		}
+		val := configValueSanitizer.Replace(cv.String())
+		if cv.UserDefined() || cv.SetA() {
+			if _, err := fmt.Fprintf(w, "seta %s \"%s\"\n", cv.Name(), val); err != nil {
+				return err
+			}
+		} else {
+			if _, err := fmt.Fprintf(w, "%s \"%s\"\n", cv.Name(), val); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (c *Cvars) All() []*Cvar {
