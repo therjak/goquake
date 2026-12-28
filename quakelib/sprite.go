@@ -112,6 +112,8 @@ func (r *qRenderer) DrawSpriteModel(e *Entity, m *spr.Model) {
 	}
 
 	if sprite.Type == spr.SPR_ORIENTED {
+		gl.PolygonOffset(-1, -1)
+		defer gl.PolygonOffset(0, 0)
 		gl.Enable(gl.POLYGON_OFFSET_FILL)
 		defer gl.Disable(gl.POLYGON_OFFSET_FILL)
 		gl.Enable(gl.POLYGON_OFFSET_LINE)
