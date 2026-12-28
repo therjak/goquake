@@ -473,3 +473,56 @@ func TestSetAndSetaRejectInvalidNames(t *testing.T) {
 		t.Errorf("valid_name = (%v, %v), want value \"42\" archived", cv, ok)
 	}
 }
+
+func TestCvarCycleDuplicates(t *testing.T) {
+	cvs := make(Cvars)
+	cs := cmd.New()
+	if err := cvs.Commands(cs); err != nil {
+		t.Fatalf("Commands() err = %v", err)
+	}
+	var cb cbuf.CommandBuffer
+	cb.SetCommandExecutors([]cbuf.Efunc{
+		cs.Execute(),
+		cvs.Execute(),
+	})
+
+	fov := New("fov", "90", NONE)
+	if err := cvs.Add(fov); err != nil {
+		t.Fatalf("Add(fov) err = %v", err)
+	}
+
+	run := func(command string) string {
+		t.Helper()
+		cb.AddText(command + "\n")
+		if err := cb.Execute(); err != nil {
+			t.Fatalf("cb.Execute(%q) err = %v", command, err)
+		}
+		return fov.String()
+	}
+
+	// Consecutive duplicates: 90 -> 120 -> 90.
+	if got := run("cycle fov 90 90 120"); got != "120" {
+		t.Fatalf("step 1: fov = %q, want %q", got, "120")
+	}
+	if got := run("cycle fov 90 90 120"); got != "90" {
+		t.Fatalf("step 2: fov = %q, want %q", got, "90")
+	}
+
+	// Non-consecutive duplicates: 90 -> 105 -> 120 -> 90.
+	for _, want := range []string{"105", "120", "90"} {
+		if got := run("cycle fov 90 105 90 120"); got != want {
+			t.Fatalf("non-consecutive cycle: fov = %q, want %q", got, want)
+		}
+	}
+
+	// Value not in list resets to first entry.
+	fov.SetByString("70")
+	if got := run("cycle fov 90 90 120"); got != "90" {
+		t.Fatalf("not-in-list cycle: fov = %q, want %q", got, "90")
+	}
+
+	// All identical entries stays on that entry.
+	if got := run("cycle fov 90 90"); got != "90" {
+		t.Fatalf("identical entries cycle: fov = %q, want %q", got, "90")
+	}
+}
