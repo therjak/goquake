@@ -3,8 +3,13 @@
 package quakelib
 
 import (
+	"math"
+	"time"
+
 	"goquake/cbuf"
 	"goquake/conlog"
+	"goquake/cvar"
+	"goquake/cvars"
 	"goquake/net"
 )
 
@@ -16,6 +21,22 @@ func init() {
 	addCommand("listen", listenCmd)
 	addCommand("port", portCmd)
 	addCommand("maxplayers", maxPlayersCmd)
+
+	setNetMessageTimeout := func(cv *cvar.Cvar) {
+		v := float64(cv.Value())
+		if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+			net.SetMessageTimeout(0)
+			return
+		}
+		ns := v * float64(time.Second)
+		if ns >= float64(math.MaxInt64) {
+			net.SetMessageTimeout(math.MaxInt64)
+			return
+		}
+		net.SetMessageTimeout(time.Duration(ns))
+	}
+	cvars.NetMessageTimeout.SetCallback(setNetMessageTimeout)
+	setNetMessageTimeout(cvars.NetMessageTimeout)
 }
 
 func listenCmd(a cbuf.Arguments) error {

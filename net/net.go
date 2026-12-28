@@ -61,12 +61,16 @@ var (
 	maxReliableResends = 30
 )
 
+// MessageTimeout returns the idle read timeout applied to new UDP connections.
+// A non-positive duration disables the idle timeout.
 func MessageTimeout() time.Duration {
 	netMu.RLock()
 	defer netMu.RUnlock()
 	return messageTimeout
 }
 
+// SetMessageTimeout sets the idle read timeout applied to new UDP connections.
+// A duration <= 0 disables the idle timeout. Existing connections are unaffected.
 func SetMessageTimeout(d time.Duration) {
 	netMu.Lock()
 	defer netMu.Unlock()
