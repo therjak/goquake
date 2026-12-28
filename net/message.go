@@ -27,54 +27,58 @@ func (m *Message) Write(data any) {
 }
 
 func (m *Message) WriteChar(c int) {
-	m.Write(uint8(c))
+	m.buf.WriteByte(byte(c))
 }
 
 func (m *Message) WriteByte(c int) {
-	m.Write(uint8(c))
+	m.buf.WriteByte(byte(c))
 }
 
 func (m *Message) WriteInt8(c int8) {
-	m.Write(c)
+	m.buf.WriteByte(byte(c))
 }
 
 func (m *Message) WriteUint8(c uint8) {
-	m.Write(c)
+	m.buf.WriteByte(c)
 }
 
 func (m *Message) WriteShort(c int) {
-	m.Write(int16(c))
+	m.WriteUint16(uint16(int16(c)))
 }
 
 func (m *Message) WriteInt16(c int16) {
-	m.Write(c)
+	m.WriteUint16(uint16(c))
 }
 
 func (m *Message) WriteUint16(c uint16) {
-	m.Write(c)
+	var b [2]byte
+	binary.LittleEndian.PutUint16(b[:], c)
+	m.buf.Write(b[:])
 }
 
 func (m *Message) WriteLong(c int) {
-	m.Write(int32(c))
+	m.WriteUint32(uint32(int32(c)))
 }
 
 func (m *Message) WriteInt32(c int32) {
-	m.Write(c)
+	m.WriteUint32(uint32(c))
 }
 
 func (m *Message) WriteUint32(c uint32) {
-	m.Write(c)
+	var b [4]byte
+	binary.LittleEndian.PutUint32(b[:], c)
+	m.buf.Write(b[:])
 }
 
 func (m *Message) WriteFloat(c float32) {
-	m.Write(c)
+	m.WriteUint32(math.Float32bits(c))
 }
 
 func (m *Message) WriteString(c string) {
 	if len(c) != 0 {
 		m.buf.WriteString(c)
 	}
-	m.WriteUint8(0)
+	m.buf.WriteByte(0)
 }
 
 func rint(x float32) int {
@@ -86,9 +90,9 @@ func rint(x float32) int {
 
 func (m *Message) WriteCoord(f float32, flags uint32) {
 	if flags&protocol.PRFL_FLOATCOORD != 0 {
-		m.Write(f)
+		m.WriteFloat(f)
 	} else if flags&protocol.PRFL_INT32COORD != 0 {
-		m.Write(int32(rint(f * 16)))
+		m.WriteInt32(int32(rint(f * 16)))
 	} else if flags&protocol.PRFL_24BITCOORD != 0 {
 		whole := int(math.Floor(float64(f)))
 		frac := int(math.Round((float64(f) - float64(whole)) * 255.0))
@@ -96,28 +100,28 @@ func (m *Message) WriteCoord(f float32, flags uint32) {
 			whole++
 			frac = 0
 		}
-		m.Write(int16(whole))
-		m.Write(uint8(frac))
+		m.WriteInt16(int16(whole))
+		m.WriteUint8(uint8(frac))
 	} else {
-		m.Write(int16(rint(f * 8)))
+		m.WriteInt16(int16(rint(f * 8)))
 	}
 }
 
 func (m *Message) WriteAngle(f float32, flags uint32) {
 	if flags&protocol.PRFL_FLOATANGLE != 0 {
-		m.Write(f)
+		m.WriteFloat(f)
 	} else if flags&protocol.PRFL_SHORTANGLE != 0 {
-		m.Write(int16(rint(f*65536.0/360) & 0xffff))
+		m.WriteInt16(int16(rint(f*65536.0/360) & 0xffff))
 	} else {
-		m.Write(uint8(rint(f*256.0/360.0) & 0xff))
+		m.WriteUint8(uint8(rint(f*256.0/360.0) & 0xff))
 	}
 }
 
 func (m *Message) WriteAngle16(f float32, flags uint32) {
 	if flags&protocol.PRFL_FLOATANGLE != 0 {
-		m.Write(f)
+		m.WriteFloat(f)
 	} else {
-		m.Write(int16(rint(f*65536.0/360.0) & 0xffff))
+		m.WriteInt16(int16(rint(f*65536.0/360.0) & 0xffff))
 	}
 }
 

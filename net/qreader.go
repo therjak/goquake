@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"io"
 	"log"
+	"math"
 	"strings"
 
 	"goquake/protocol"
@@ -24,52 +25,62 @@ func NewQReader(data []byte) *QReader {
 	}
 }
 
+func (q *QReader) readFull(b []byte) error {
+	n, err := q.r.Read(b)
+	if n == len(b) {
+		return nil
+	}
+	if n > 0 {
+		return io.ErrUnexpectedEOF
+	}
+	return err
+}
+
 func (q *QReader) ReadInt8() (int8, error) {
-	var r int8
-	err := binary.Read(q.r, binary.LittleEndian, &r)
-	return r, err
+	b, err := q.r.ReadByte()
+	return int8(b), err
 }
 
 func (q *QReader) ReadByte() (byte, error) {
-	var r byte
-	err := binary.Read(q.r, binary.LittleEndian, &r)
-	return r, err
+	return q.r.ReadByte()
 }
 
 func (q *QReader) ReadUint8() (uint8, error) {
-	var r uint8
-	err := binary.Read(q.r, binary.LittleEndian, &r)
-	return r, err
+	return q.r.ReadByte()
 }
 
 func (q *QReader) ReadInt16() (int16, error) {
-	var r int16
-	err := binary.Read(q.r, binary.LittleEndian, &r)
-	return r, err
+	v, err := q.ReadUint16()
+	return int16(v), err
 }
 
 func (q *QReader) ReadUint16() (uint16, error) {
-	var r uint16
-	err := binary.Read(q.r, binary.LittleEndian, &r)
-	return r, err
+	var b [2]byte
+	if err := q.readFull(b[:]); err != nil {
+		return 0, err
+	}
+	return binary.LittleEndian.Uint16(b[:]), nil
 }
 
 func (q *QReader) ReadInt32() (int32, error) {
-	var r int32
-	err := binary.Read(q.r, binary.LittleEndian, &r)
-	return r, err
+	v, err := q.ReadUint32()
+	return int32(v), err
 }
 
 func (q *QReader) ReadUint32() (uint32, error) {
-	var r uint32
-	err := binary.Read(q.r, binary.LittleEndian, &r)
-	return r, err
+	var b [4]byte
+	if err := q.readFull(b[:]); err != nil {
+		return 0, err
+	}
+	return binary.LittleEndian.Uint32(b[:]), nil
 }
 
 func (q *QReader) ReadFloat32() (float32, error) {
-	var r float32
-	err := binary.Read(q.r, binary.LittleEndian, &r)
-	return r, err
+	v, err := q.ReadUint32()
+	if err != nil {
+		return 0, err
+	}
+	return math.Float32frombits(v), nil
 }
 
 func (q *QReader) Read(data any) error {
