@@ -28,6 +28,18 @@ func LoadProgs() (*LoadedProg, error) {
 	return r, nil
 }
 
+func NewEmptyProg() *LoadedProg {
+	r := &LoadedProg{
+		prog: &prog{
+			Globals: &GlobalVars{},
+			Strings: make(map[int32]string),
+		},
+		engineStrings: make([]string, 0),
+	}
+	r.AddString("")
+	return r
+}
+
 func (p *LoadedProg) NewString(s string) int32 {
 	s = strings.ReplaceAll(s, "\\n", "\n")
 	p.engineStrings = append(p.engineStrings, s)

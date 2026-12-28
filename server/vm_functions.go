@@ -867,6 +867,9 @@ func (v *virtualMachine) cvarSet(s *Server) error {
 	}
 	if cv, ok := v.commandVars.Get(name); ok {
 		cv.SetByString(val)
+		if cv.Archive() && cv.Callback() == nil {
+			s.updateArchivedCvars()
+		}
 	} else {
 		slog.Warn("Cvar_Set: variable not found", slog.String("name", name))
 	}
