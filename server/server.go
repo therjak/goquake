@@ -303,15 +303,7 @@ func (s *Server) WriteArchivedCvars(w io.Writer) error {
 
 func (s *Server) updateArchivedCvars() {
 	var b strings.Builder
-	for _, c := range s.cvars.registry.All() {
-		if !c.Archive() {
-			continue
-		}
-		if c.UserDefined() || c.SetA() {
-			b.WriteString("seta ")
-		}
-		fmt.Fprintf(&b, "%s \"%s\"\n", c.Name(), c.String())
-	}
+	_ = s.cvars.registry.WriteArchived(&b)
 	cfg := b.String()
 	s.archivedCfg.Store(&cfg)
 }

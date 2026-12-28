@@ -3,6 +3,7 @@
 package cvar
 
 import (
+	"bytes"
 	"testing"
 
 	"goquake/cbuf"
@@ -199,5 +200,35 @@ func TestCvarCallbackOnlyOnChange(t *testing.T) {
 	cv.SetByString("400")
 	if calls != 1 {
 		t.Fatalf("callback fired %d times after repeat change, want 1", calls)
+	}
+}
+
+func TestWriteArchivedSanitizesValues(t *testing.T) {
+	cvs := make(Cvars)
+	nameVar := New("_cl_name", "player", ARCHIVE)
+	nameVar.SetByString("bad\"name\nquit\r")
+	if err := cvs.Add(nameVar); err != nil {
+		t.Fatalf("Add(_cl_name) err = %v", err)
+	}
+	if err := cvs.Add(New("non_archived", "1", NONE)); err != nil {
+		t.Fatalf("Add(non_archived) err = %v", err)
+	}
+	if err := cvs.Add(New("bad;name", "1", ARCHIVE)); err != nil {
+		t.Fatalf("Add(bad;name) err = %v", err)
+	}
+	userVar := New("custom", "a\"b\nc", ARCHIVE)
+	userVar.user = true
+	if err := cvs.Add(userVar); err != nil {
+		t.Fatalf("Add(custom) err = %v", err)
+	}
+
+	var buf bytes.Buffer
+	if err := cvs.WriteArchived(&buf); err != nil {
+		t.Fatalf("WriteArchived() err = %v", err)
+	}
+
+	want := "_cl_name \"badnamequit\"\nseta custom \"abc\"\n"
+	if got := buf.String(); got != want {
+		t.Errorf("WriteArchived() =\n%q\nwant:\n%q", got, want)
 	}
 }
