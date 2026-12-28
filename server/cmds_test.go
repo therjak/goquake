@@ -11,6 +11,7 @@ import (
 	"goquake/cbuf"
 	"goquake/conlog"
 	"goquake/cvar"
+	"goquake/net"
 	"goquake/protocol"
 )
 
@@ -344,9 +345,14 @@ func TestServerShutdownActivePreservesQueuedCommands(t *testing.T) {
 func TestServerMaxPlayersFIFO(t *testing.T) {
 	origMaxClients := svs.maxClients
 	origMaxClientsLimit := svs.maxClientsLimit
+	origNetMaxClients := net.MaxClients()
+	origPort := net.Port()
+	net.SetPort(0)
 	t.Cleanup(func() {
 		svs.maxClients = origMaxClients
 		svs.maxClientsLimit = origMaxClientsLimit
+		net.SetMaxClients(origNetMaxClients)
+		net.SetPort(origPort)
 	})
 
 	svs.maxClients = 1
@@ -365,8 +371,29 @@ func TestServerMaxPlayersFIFO(t *testing.T) {
 	if got := s.MaxClients(); got != 4 {
 		t.Errorf("MaxClients() = %d, want 4", got)
 	}
+	if got := net.MaxClients(); got != 4 {
+		t.Errorf("net.MaxClients() = %d, want 4", got)
+	}
+	if !s.Listening() {
+		t.Fatal("Listening() = false after maxplayers 4, want true")
+	}
 	if cfg := s.GameConfig(); !cfg.Coop || cfg.DeathMatch {
 		t.Errorf("after coop 1 + maxplayers 4: GameConfig() = %+v, want Coop=true DeathMatch=false", cfg)
+	}
+
+	// Lowering maxplayers while already listening must still sync net.MaxClients().
+	s.EnqueueCommand("maxplayers 2")
+	if err := s.ServerFrame(); err != nil {
+		t.Fatalf("ServerFrame() err = %v", err)
+	}
+	if !s.Listening() {
+		t.Errorf("Listening() = false after maxplayers 2, want true")
+	}
+	if got := s.MaxClients(); got != 2 {
+		t.Errorf("MaxClients() = %d, want 2", got)
+	}
+	if got := net.MaxClients(); got != 2 {
+		t.Errorf("net.MaxClients() = %d, want 2", got)
 	}
 
 	// coop 0 followed by maxplayers 4 enables deathmatch.
@@ -386,6 +413,9 @@ func TestServerMaxPlayersFIFO(t *testing.T) {
 	}
 	if got := s.MaxClients(); got != 1 {
 		t.Errorf("MaxClients() = %d, want 1", got)
+	}
+	if got := net.MaxClients(); got != 1 {
+		t.Errorf("net.MaxClients() = %d, want 1", got)
 	}
 	if cfg := s.GameConfig(); cfg.DeathMatch {
 		t.Errorf("after maxplayers 1: GameConfig().DeathMatch = true, want false")
@@ -515,9 +545,11 @@ func TestServerTickRateCvar(t *testing.T) {
 func TestServerStatusAccessorsConcurrent(t *testing.T) {
 	origMaxClients := svs.maxClients
 	origMaxClientsLimit := svs.maxClientsLimit
+	origNetMaxClients := net.MaxClients()
 	t.Cleanup(func() {
 		svs.maxClients = origMaxClients
 		svs.maxClientsLimit = origMaxClientsLimit
+		net.SetMaxClients(origNetMaxClients)
 	})
 	svs.maxClients = 1
 	svs.maxClientsLimit = 8

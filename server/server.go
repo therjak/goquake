@@ -453,6 +453,7 @@ func (s *Server) MaxClientsLimit() int {
 
 func (s *Server) SetMaxClients(m int) {
 	svs.maxClients = m
+	net.SetMaxClients(m)
 	s.updateStatusSnapshot()
 }
 

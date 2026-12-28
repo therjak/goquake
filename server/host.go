@@ -32,7 +32,7 @@ func (s *Server) HostInit() {
 	}
 
 	svs.maxClientsLimit = max(svs.maxClients, 4)
-	s.updateStatusSnapshot()
+	s.SetMaxClients(svs.maxClients)
 	CreateSVClients()
 	if svs.maxClients > 1 {
 		s.cvars.deathMatch.SetByString("1")
