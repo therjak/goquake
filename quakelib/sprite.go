@@ -76,8 +76,16 @@ func (r *qRenderer) DrawSpriteModel(e *Entity, m *spr.Model) {
 	var sUp, sRight vec.Vec3
 	switch sprite.Type {
 	case spr.SPR_VP_PARALLEL_UPRIGHT:
+		if math32.Abs(qRefreshRect.viewForward[2]) > 0.999848 {
+			return
+		}
 		sUp = vec.Vec3{0, 0, 1}
-		sRight = qRefreshRect.viewRight
+		sRight = vec.Vec3{
+			qRefreshRect.viewForward[1],
+			-qRefreshRect.viewForward[0],
+			0,
+		}
+		sRight = sRight.Normalize()
 	case spr.SPR_FACING_UPRIGHT:
 		fwd := vec.Sub(e.Origin, qRefreshRect.viewOrg)
 		fwd[2] = 0
