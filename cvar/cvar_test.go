@@ -443,3 +443,33 @@ func TestCvarResetAllAndResetCfgDeterministicOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestSetAndSetaRejectInvalidNames(t *testing.T) {
+	cvs := make(Cvars)
+	cs := cmd.New()
+	if err := cvs.Commands(cs); err != nil {
+		t.Fatalf("Commands() err = %v", err)
+	}
+	var cb cbuf.CommandBuffer
+	cb.SetCommandExecutors([]cbuf.Efunc{
+		cs.Execute(),
+		cvs.Execute(),
+	})
+
+	cb.AddText("set \"\" 1\n")
+	cb.AddText("seta \"\" 1\n")
+	cb.AddText("set \"bad name\" 1\n")
+	cb.AddText("seta \"bad;name\" 1\n")
+	cb.AddText("seta valid_name 42\n")
+	if err := cb.Execute(); err != nil {
+		t.Fatalf("cb.Execute() err = %v", err)
+	}
+
+	if got := len(cvs); got != 1 {
+		t.Fatalf("len(cvs) = %d, want 1 (only valid_name)", got)
+	}
+	cv, ok := cvs.Get("valid_name")
+	if !ok || cv.String() != "42" || !cv.Archive() {
+		t.Errorf("valid_name = (%v, %v), want value \"42\" archived", cv, ok)
+	}
+}
