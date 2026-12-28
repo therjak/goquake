@@ -18,8 +18,9 @@ func TestReadAck(t *testing.T) {
 	c1, c2 := net.Pipe()
 	defer c2.Close()
 	out := make(chan msg, 1)
+	unrel := make(chan msg, 1)
 	acks := make(chan uint32, 1)
-	go readUDP(c1, out, acks, nil, nil)
+	go readUDP(c1, out, unrel, acks, nil, nil)
 
 	var buf bytes.Buffer
 	binary.Write(&buf, binary.BigEndian, uint32(8|NETFLAG_ACK))
@@ -37,9 +38,10 @@ func TestUDPReadUnreliable(t *testing.T) {
 	defer c2.Close()
 	c1.SetDeadline(time.Time{})
 	c2.SetDeadline(time.Time{})
+	rel := make(chan msg, 1)
 	out := make(chan msg, 1)
 	acks := make(chan uint32, 1)
-	go readUDP(c1, out, acks, nil, nil)
+	go readUDP(c1, rel, out, acks, nil, nil)
 
 	var buf bytes.Buffer
 	binary.Write(&buf, binary.BigEndian, uint32(12|NETFLAG_UNRELIABLE))
@@ -101,9 +103,10 @@ func TestUDPReadReliableSinglePacket(t *testing.T) {
 	c1.SetDeadline(time.Time{})
 	c2.SetDeadline(time.Time{})
 	out := make(chan msg, 1)
+	unrel := make(chan msg, 1)
 	acks := make(chan uint32, 1)
 	ret := make([]byte, 8) // For the ACK
-	go readUDP(c1, out, acks, nil, nil)
+	go readUDP(c1, out, unrel, acks, nil, nil)
 
 	var buf bytes.Buffer
 	binary.Write(&buf, binary.BigEndian, uint32(12|NETFLAG_DATA|NETFLAG_EOM))
@@ -167,9 +170,10 @@ func TestUDPReadDualMessage(t *testing.T) {
 	defer c2.Close()
 	c1.SetDeadline(time.Time{})
 	c2.SetDeadline(time.Time{})
+	rel := make(chan msg, 1)
 	out := make(chan msg, 4)
 	acks := make(chan uint32, 1)
-	go readUDP(c1, out, acks, nil, nil)
+	go readUDP(c1, rel, out, acks, nil, nil)
 
 	go func() {
 		// For this bug to happen we need to send from a different go routine.
@@ -215,9 +219,10 @@ func TestUDPReadReliableMultiPacket(t *testing.T) {
 	c1.SetDeadline(time.Time{})
 	c2.SetDeadline(time.Time{})
 	out := make(chan msg, 1)
+	unrel := make(chan msg, 1)
 	acks := make(chan uint32, 1)
 	ret := make([]byte, 8) // For the ACK
-	go readUDP(c1, out, acks, nil, nil)
+	go readUDP(c1, out, unrel, acks, nil, nil)
 
 	var buf bytes.Buffer
 	binary.Write(&buf, binary.BigEndian, uint32(12|NETFLAG_DATA))
@@ -590,28 +595,33 @@ func TestUDPReadUnblocksOnCloseWhenBufferFull(t *testing.T) {
 	c1, c2 := net.Pipe()
 	defer c2.Close()
 
-	out := make(chan msg, 1)
+	rel := make(chan msg, 1)
+	unrel := make(chan msg, 1)
 	acks := make(chan uint32, 1)
 	closed := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		readUDP(c1, out, acks, closed, nil)
+		readUDP(c1, rel, unrel, acks, closed, nil)
 	}()
 
-	writeUnreliable := func(seq uint32) {
+	ackBuf := make([]byte, 8)
+	writeReliable := func(seq uint32) {
 		var buf bytes.Buffer
-		binary.Write(&buf, binary.BigEndian, uint32(9|NETFLAG_UNRELIABLE))
+		binary.Write(&buf, binary.BigEndian, uint32(9|NETFLAG_DATA|NETFLAG_EOM))
 		binary.Write(&buf, binary.BigEndian, seq)
 		buf.WriteByte(byte(seq))
 		if _, err := c2.Write(buf.Bytes()); err != nil {
 			t.Fatalf("c2.Write(%d) failed: %v", seq, err)
 		}
+		if _, err := c2.Read(ackBuf); err != nil {
+			t.Fatalf("c2.Read(ack %d) failed: %v", seq, err)
+		}
 	}
 
-	// First packet fills out; second packet blocks readUDP on out <- m.
-	writeUnreliable(0)
-	writeUnreliable(1)
+	// First packet fills rel; second packet blocks readUDP on rel <- m.
+	writeReliable(0)
+	writeReliable(1)
 
 	close(closed)
 	c1.Close()
@@ -623,12 +633,88 @@ func TestUDPReadUnblocksOnCloseWhenBufferFull(t *testing.T) {
 	}
 }
 
+func TestUDPReadUnreliableOverflowDoesNotBlockAcksOrReliable(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+	conn := newUDPConnection(c1)
+	defer conn.Close()
+
+	// Send a reliable message so writeUDP is waiting for ACK 0.
+	if got := conn.SendMessage([]byte{0xaa}); got != 1 {
+		t.Fatalf("SendMessage = %d, want 1", got)
+	}
+	pktBuf := make([]byte, 64)
+	if _, err := c2.Read(pktBuf); err != nil {
+		t.Fatalf("c2.Read failed: %v", err)
+	}
+	if conn.CanSendMessage() {
+		t.Fatal("CanSendMessage = true while unacked")
+	}
+
+	// Flood unreliable packets well past chanBufLength without calling GetMessage().
+	var buf bytes.Buffer
+	for seq := range uint32(chanBufLength + 4) {
+		buf.Reset()
+		binary.Write(&buf, binary.BigEndian, uint32(9|NETFLAG_UNRELIABLE))
+		binary.Write(&buf, binary.BigEndian, seq)
+		buf.WriteByte(byte(seq))
+		if _, err := c2.Write(buf.Bytes()); err != nil {
+			t.Fatalf("c2.Write(unreliable %d) failed: %v", seq, err)
+		}
+	}
+
+	// ACK 0 must still be processed immediately despite full unreliableIn.
+	buf.Reset()
+	binary.Write(&buf, binary.BigEndian, uint32(8|NETFLAG_ACK))
+	binary.Write(&buf, binary.BigEndian, uint32(0))
+	if _, err := c2.Write(buf.Bytes()); err != nil {
+		t.Fatalf("c2.Write(ack) failed: %v", err)
+	}
+
+	deadline := time.Now().Add(time.Second)
+	for !conn.CanSendMessage() {
+		if time.Now().After(deadline) {
+			t.Fatal("ACK was starved while unreliableIn was full")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	// An incoming reliable packet must also still be accepted and prioritized over unreliable.
+	buf.Reset()
+	binary.Write(&buf, binary.BigEndian, uint32(9|NETFLAG_DATA|NETFLAG_EOM))
+	binary.Write(&buf, binary.BigEndian, uint32(0))
+	buf.WriteByte(0x77)
+	if _, err := c2.Write(buf.Bytes()); err != nil {
+		t.Fatalf("c2.Write(reliable) failed: %v", err)
+	}
+	ackBuf := make([]byte, 8)
+	if _, err := c2.Read(ackBuf); err != nil {
+		t.Fatalf("c2.Read(reliable ack) failed: %v", err)
+	}
+
+	deadline = time.Now().Add(time.Second)
+	for len(conn.reliableIn) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("reliable message was not buffered in reliableIn")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	data, err := conn.GetMessage()
+	if err != nil {
+		t.Fatalf("GetMessage failed: %v", err)
+	}
+	if !bytes.Equal(data, []byte{1, 0x77}) {
+		t.Fatalf("GetMessage = %x, want 0177", data)
+	}
+}
+
 func TestUDPConnectionTransportErrorMarksSendClosed(t *testing.T) {
 	c1, c2 := net.Pipe()
 	conn := newUDPConnection(c1)
 	defer conn.Close()
 
-	// Send one unreliable packet from peer so it is buffered in conn.reliableIn,
+	// Send one unreliable packet from peer so it is buffered in conn.unreliableIn,
 	// then close the peer side of the pipe.
 	var buf bytes.Buffer
 	binary.Write(&buf, binary.BigEndian, uint32(9|NETFLAG_UNRELIABLE))
@@ -1073,8 +1159,9 @@ func TestUDPReadReliableMaxMsgLen(t *testing.T) {
 		c1, c2 := net.Pipe()
 		defer c2.Close()
 		out := make(chan msg, 1)
+		unrel := make(chan msg, 1)
 		acks := make(chan uint32, 1)
-		go readUDP(c1, out, acks, nil, nil)
+		go readUDP(c1, out, unrel, acks, nil, nil)
 
 		const chunkSize = 16000
 		payload := bytes.Repeat([]byte{0xab}, chunkSize)
@@ -1110,11 +1197,12 @@ func TestUDPReadReliableMaxMsgLen(t *testing.T) {
 		c1, c2 := net.Pipe()
 		defer c2.Close()
 		out := make(chan msg, 1)
+		unrel := make(chan msg, 1)
 		acks := make(chan uint32, 1)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			readUDP(c1, out, acks, nil, nil)
+			readUDP(c1, out, unrel, acks, nil, nil)
 		}()
 
 		const chunkSize = 16000

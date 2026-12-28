@@ -223,7 +223,8 @@ func udpConnect(host string, port int) (*Connection, error) {
 func newUDPConnection(c net.Conn) *Connection {
 	outReliable := make(chan msg, 1)
 	outUnreliable := make(chan msg, chanBufLength)
-	in := make(chan msg, chanBufLength)
+	inReliable := make(chan msg, chanBufLength)
+	inUnreliable := make(chan msg, chanBufLength)
 	reliableReady := make(chan struct{}, 1)
 	reliableReady <- struct{}{}
 	closed := make(chan struct{})
@@ -234,7 +235,8 @@ func newUDPConnection(c net.Conn) *Connection {
 	conn := &Connection{
 		connectTime:   time.Now(),
 		con:           c,
-		reliableIn:    in,
+		reliableIn:    inReliable,
+		unreliableIn:  inUnreliable,
 		reliableOut:   outReliable,
 		unreliableOut: outUnreliable,
 		reliableReady: reliableReady,
@@ -245,7 +247,7 @@ func newUDPConnection(c net.Conn) *Connection {
 	acks := make(chan uint32, 1)
 	go func() {
 		defer closeTransport()
-		readUDP(c, in, acks, closed, transportClosed)
+		readUDP(c, inReliable, inUnreliable, acks, closed, transportClosed)
 	}()
 	go func() {
 		defer closeTransport()
@@ -386,11 +388,12 @@ func handShakeAddr(radd *net.UDPAddr) (*net.UDPAddr, *net.UDPAddr, error) {
 	return laddr, raddr, nil
 }
 
-func readUDP(c net.Conn, out chan<- msg, acks chan<- uint32, closed <-chan struct{}, peerClosed <-chan struct{}) {
+func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks chan<- uint32, closed <-chan struct{}, peerClosed <-chan struct{}) {
 	// Read
 	defer c.Close()
 
-	defer close(out)
+	defer close(reliableOut)
+	defer close(unreliableOut)
 	defer close(acks)
 
 	unreliableSequence := uint32(0)
@@ -442,11 +445,21 @@ func readUDP(c net.Conn, out chan<- msg, acks chan<- uint32, closed <-chan struc
 			copy(o, unreliableBuf.Bytes())
 			m := msg{data: o}
 			select {
-			case out <- m:
 			case <-closed:
 				return
 			case <-peerClosed:
 				return
+			default:
+			}
+			select {
+			case unreliableOut <- m:
+			case <-closed:
+				return
+			case <-peerClosed:
+				return
+			default:
+				// Drop unreliable datagram when receive buffer is full
+				// so incoming ACKs and reliable packets are never stalled.
 			}
 			continue
 		} else if flags&NETFLAG_ACK != 0 {
@@ -481,7 +494,7 @@ func readUDP(c net.Conn, out chan<- msg, acks chan<- uint32, closed <-chan struc
 				o := make([]byte, reliableBuf.Len())
 				copy(o, reliableBuf.Bytes())
 				select {
-				case out <- msg{data: o}:
+				case reliableOut <- msg{data: o}:
 				case <-closed:
 					return
 				case <-peerClosed:
@@ -799,23 +812,24 @@ func (c *Connection) Close() {
 }
 
 func (c *Connection) readBuffered() ([]byte, bool, bool) {
+	reliableClosed := false
 	select {
 	case m, isOpen := <-c.reliableIn:
-		if !isOpen {
-			return nil, false, true
+		if isOpen {
+			return m.data, true, false
 		}
-		return m.data, true, false
+		reliableClosed = true
 	default:
 	}
 	select {
 	case m, isOpen := <-c.unreliableIn:
-		if !isOpen {
-			return nil, false, true
+		if isOpen {
+			return m.data, true, false
 		}
-		return m.data, true, false
+		return nil, false, true
 	default:
 	}
-	return nil, false, false
+	return nil, false, reliableClosed
 }
 
 func (c *Connection) GetMessage() ([]byte, error) {
