@@ -1176,6 +1176,17 @@ func Listen(numMaxClients int) {
 	netMu.Unlock()
 	go func() {
 		defer close(done)
+		defer func() {
+			con.Close()
+			netMu.Lock()
+			if listenConn == con {
+				listenConn = nil
+				listenStop = nil
+				listenDone = nil
+				drainListenChan()
+			}
+			netMu.Unlock()
+		}()
 		listenToNewClients(con, listenChan, stop)
 	}()
 }
@@ -1185,6 +1196,17 @@ func drainLoopAccept() {
 		select {
 		case conn := <-loopAcceptChan:
 			conn.Close()
+		default:
+			return
+		}
+	}
+}
+
+func drainListenChan() {
+	for {
+		select {
+		case <-listenChan:
+			log.Printf("draining listenChan")
 		default:
 			return
 		}
@@ -1215,17 +1237,7 @@ func stopListenLocked() {
 	if done != nil {
 		<-done
 	}
-	if con != nil {
-		// Just drain pending connection requests
-		for draining := true; draining; {
-			select {
-			case <-listenChan:
-				log.Printf("draining listenChan")
-			default:
-				draining = false
-			}
-		}
-	}
+	drainListenChan()
 }
 
 func makeRejectPacket(reason string) []byte {
