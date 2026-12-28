@@ -994,7 +994,7 @@ func TestCheckNewConnectionsDuplicateUDPAddr(t *testing.T) {
 
 	clientAddr := clientSock.LocalAddr().(*net.UDPAddr)
 
-	// First request creates a new connection.
+	// First request creates a new connection and sends CCREP_ACCEPT.
 	listenChan <- listenRequest{
 		addr: &net.UDPAddr{IP: append(net.IP(nil), clientAddr.IP...), Port: clientAddr.Port, Zone: clientAddr.Zone},
 		conn: listener,
@@ -1005,7 +1005,28 @@ func TestCheckNewConnectionsDuplicateUDPAddr(t *testing.T) {
 	}
 	defer conn.Close()
 
-	// Second request with a distinct *net.UDPAddr having the same IP/port must be detected as existing.
+	wantPort := conn.con.LocalAddr().(*net.UDPAddr).Port
+	readAcceptPort := func(label string) int {
+		t.Helper()
+		if err := clientSock.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Fatalf("%s SetReadDeadline failed: %v", label, err)
+		}
+		buf := make([]byte, 32)
+		n, _, err := clientSock.ReadFromUDP(buf)
+		if err != nil {
+			t.Fatalf("%s ReadFromUDP failed: %v", label, err)
+		}
+		if n != 9 || binary.BigEndian.Uint32(buf[:4]) != NETFLAG_CTL|9 || buf[4] != CCREP_ACCEPT {
+			t.Fatalf("%s got unexpected packet: %x", label, buf[:n])
+		}
+		return int(binary.LittleEndian.Uint32(buf[5:9]))
+	}
+	if gotPort := readAcceptPort("initial accept"); gotPort != wantPort {
+		t.Fatalf("initial CCREP_ACCEPT port = %d, want %d", gotPort, wantPort)
+	}
+
+	// Second request within 2s with a distinct *net.UDPAddr having the same IP/port
+	// must be detected as existing and resend CCREP_ACCEPT with the same port.
 	listenChan <- listenRequest{
 		addr: &net.UDPAddr{IP: append(net.IP(nil), clientAddr.IP...), Port: clientAddr.Port, Zone: clientAddr.Zone},
 		conn: listener,
@@ -1013,6 +1034,25 @@ func TestCheckNewConnectionsDuplicateUDPAddr(t *testing.T) {
 	if dup := CheckNewConnections(); dup != nil {
 		dup.Close()
 		t.Fatal("duplicate CheckNewConnections returned a new connection, want nil")
+	}
+	if gotPort := readAcceptPort("resent accept"); gotPort != wantPort {
+		t.Fatalf("resent CCREP_ACCEPT port = %d, want %d", gotPort, wantPort)
+	}
+
+	// Third request after 2s must close the stale connection and return nil.
+	conn.connectTime = time.Now().Add(-3 * time.Second)
+	listenChan <- listenRequest{
+		addr: &net.UDPAddr{IP: append(net.IP(nil), clientAddr.IP...), Port: clientAddr.Port, Zone: clientAddr.Zone},
+		conn: listener,
+	}
+	if stale := CheckNewConnections(); stale != nil {
+		stale.Close()
+		t.Fatal("stale duplicate CheckNewConnections returned a new connection, want nil")
+	}
+	select {
+	case <-conn.closed:
+	default:
+		t.Fatal("stale existing connection was not closed")
 	}
 }
 

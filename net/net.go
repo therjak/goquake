@@ -822,6 +822,15 @@ func sameUDPAddr(a, b *net.UDPAddr) bool {
 	return a.Port == b.Port && a.Zone == b.Zone && a.IP.Equal(b.IP)
 }
 
+func makeAcceptPacket(port int) []byte {
+	buf := make([]byte, 9)
+	binary.BigEndian.PutUint32(buf[:4], NETFLAG_CTL|9)
+	buf[4] = CCREP_ACCEPT
+	// Quake encodes the accept port as a little-endian uint32.
+	binary.LittleEndian.PutUint32(buf[5:9], uint32(port))
+	return buf
+}
+
 func CheckNewConnections() *Connection {
 	// This needs to get logic for reading from the listenChan
 	// <-listenChan
@@ -846,17 +855,22 @@ func CheckNewConnections() *Connection {
 		if existing != nil {
 			log.Printf("ListenRequest from %v already known", req.addr.IP)
 			if existing.connectTime.Add(2 * time.Second).After(time.Now()) {
-				log.Printf("Should resend CCREP_ACCEPT")
-				// TODO: resend CCREP_ACCEPT
+				if laddr, ok := existing.con.LocalAddr().(*net.UDPAddr); ok {
+					if _, err := req.conn.WriteToUDP(makeAcceptPacket(laddr.Port), req.addr); err != nil {
+						log.Printf("Error resending CCREP_ACCEPT to %v: %v", req.addr, err)
+					}
+				}
 			} else {
 				log.Printf("Let them retry")
-				// let them retry
+				// Close stale connection so server drops it and client can retry cleanly.
 				existing.Close()
 			}
 			return nil
 		}
 		if tooMany {
-			go req.conn.WriteToUDP(serverFullError, req.addr)
+			if _, err := req.conn.WriteToUDP(serverFullError, req.addr); err != nil {
+				log.Printf("Error sending serverFullError to %v: %v", req.addr, err)
+			}
 			return nil
 		}
 
@@ -865,22 +879,13 @@ func CheckNewConnections() *Connection {
 			log.Printf("Error creating connection to client: %v", err)
 			return nil
 		}
-		_, portStr, err := net.SplitHostPort(newConn.LocalAddr().String())
-		if err != nil {
-			log.Printf("Error splitting host/port: %v", err)
+		laddr, ok := newConn.LocalAddr().(*net.UDPAddr)
+		if !ok {
+			log.Printf("Unexpected local address type: %T", newConn.LocalAddr())
 			newConn.Close()
 			return nil
 		}
-		i, err := strconv.Atoi(portStr)
-		if err != nil {
-			log.Printf("WTF, can not convert port to number: %v", err)
-			newConn.Close()
-			return nil
-		}
-		out := bytes.NewBuffer([]byte{0x80, 0x00, 0x00, 0x09, CCREP_ACCEPT})
-		//Why little? I guess original did the conversion twice...
-		binary.Write(out, binary.LittleEndian, uint32(i))
-		if _, err := req.conn.WriteToUDP(out.Bytes(), req.addr); err != nil {
+		if _, err := req.conn.WriteToUDP(makeAcceptPacket(laddr.Port), req.addr); err != nil {
 			log.Printf("Error sending CCREP_ACCEPT to %v: %v", req.addr, err)
 			newConn.Close()
 			return nil
