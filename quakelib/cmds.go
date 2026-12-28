@@ -54,7 +54,7 @@ func forwardServerCvarCommands(_ *cbuf.CommandBuffer, a cbuf.Arguments) (bool, e
 			target := args[1].String()
 			if server.IsServerCvar(target) {
 				svTODO.EnqueueCommand(a.Full())
-				_, inClient := (*commandVars)[target]
+				_, inClient := commandVars.Get(target)
 				return !inClient, nil
 			}
 		}
@@ -63,7 +63,7 @@ func forwardServerCvarCommands(_ *cbuf.CommandBuffer, a cbuf.Arguments) (bool, e
 		return false, nil
 	default:
 		if server.IsServerCvar(name) {
-			_, inClient := (*commandVars)[name]
+			_, inClient := commandVars.Get(name)
 			if len(args) >= 2 || !inClient {
 				svTODO.EnqueueCommand(a.Full())
 			}

@@ -128,3 +128,52 @@ func TestSetaArchivesExistingCvar(t *testing.T) {
 			custom.String(), custom.Archive(), custom.SetA(), custom.UserDefined())
 	}
 }
+
+func TestCvarsCaseInsensitive(t *testing.T) {
+	cvs := make(Cvars)
+	cs := cmd.New()
+	if err := cvs.Commands(cs); err != nil {
+		t.Fatalf("Commands() err = %v", err)
+	}
+	var cb cbuf.CommandBuffer
+	cb.SetCommandExecutors([]cbuf.Efunc{
+		cs.Execute(),
+		cvs.Execute(),
+	})
+
+	fov := New("fov", "90", NONE)
+	if err := cvs.Add(fov); err != nil {
+		t.Fatalf("Add(fov) err = %v", err)
+	}
+	if err := cvs.Add(New("FOV", "90", NONE)); err == nil {
+		t.Fatal("Add(FOV) succeeded, want duplicate error")
+	}
+
+	cb.AddText("FOV 100\n")
+	cb.AddText("INC FoV 5\n")
+	cb.AddText("SET MyVar 1\n")
+	cb.AddText("TOGGLE MYVAR\n")
+	cb.AddText("CYCLE fov 90 105 120\n")
+	if err := cb.Execute(); err != nil {
+		t.Fatalf("cb.Execute() err = %v", err)
+	}
+
+	if fov.String() != "120" {
+		t.Errorf("fov = %q, want %q", fov.String(), "120")
+	}
+	mv, ok := cvs.Get("MYVAR")
+	if !ok {
+		t.Fatal("Get(MYVAR) = false, want true")
+	}
+	if mv.String() != "0" {
+		t.Errorf("myvar = %q, want %q", mv.String(), "0")
+	}
+
+	cb.AddText("RESET FOV\n")
+	if err := cb.Execute(); err != nil {
+		t.Fatalf("cb.Execute() err = %v", err)
+	}
+	if fov.String() != "90" {
+		t.Errorf("after RESET FOV: fov = %q, want %q", fov.String(), "90")
+	}
+}

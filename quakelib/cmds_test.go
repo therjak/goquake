@@ -33,9 +33,9 @@ func TestForwardServerCvarCommands(t *testing.T) {
 	t.Cleanup(func() { conlog.SetDefault(origLog) })
 
 	// Direct assignment and helper commands (including mixed/upper case) should be forwarded to svTODO.
-	cmdBuf.AddText("sv_gravity 250\n")
-	cmdBuf.AddText("INC sv_gravity 50\n")
-	cmdBuf.AddText("Toggle pausable\n")
+	cmdBuf.AddText("SV_GRAVITY 250\n")
+	cmdBuf.AddText("INC Sv_Gravity 50\n")
+	cmdBuf.AddText("Toggle PAUSABLE\n")
 	if err := cmdBuf.Execute(); err != nil {
 		t.Fatalf("cmdBuf.Execute() err = %v", err)
 	}

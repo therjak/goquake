@@ -8,6 +8,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 
 	"goquake/cbuf"
 	"goquake/cmd"
@@ -156,11 +157,17 @@ func (c *Cvars) All() []*Cvar {
 	return r
 }
 
+func (c *Cvars) Get(name string) (*Cvar, bool) {
+	cv, ok := (*c)[strings.ToLower(name)]
+	return cv, ok
+}
+
 func (c *Cvars) Add(cv *Cvar) error {
-	if _, ok := (*c)[cv.name]; ok {
+	ln := strings.ToLower(cv.name)
+	if _, ok := (*c)[ln]; ok {
 		return fmt.Errorf("Can't register variable %s, already defined\n", cv.name)
 	}
-	(*c)[cv.name] = cv
+	(*c)[ln] = cv
 	return nil
 }
 
@@ -171,7 +178,7 @@ func (c *Cvars) Execute() func(cb *cbuf.CommandBuffer, a cbuf.Arguments) (bool, 
 			return false, nil
 		}
 		n := args[0].String()
-		cv, ok := (*c)[n]
+		cv, ok := c.Get(n)
 		if !ok {
 			return false, nil
 		}
@@ -195,11 +202,12 @@ func (c *Cvars) set(cs *cmd.Commands) func(a cbuf.Arguments) error {
 				conlog.Printf("conflict with command\n")
 				return nil
 			}
-			if cv, ok := (*c)[name]; ok {
+			if cv, ok := c.Get(name); ok {
 				cv.SetByString(value)
 			} else {
-				cv := New(name, value, NONE)
-				(*c)[name] = cv
+				ln := strings.ToLower(name)
+				cv := New(ln, value, NONE)
+				(*c)[ln] = cv
 				cv.user = true
 			}
 		default:
@@ -219,15 +227,16 @@ func (c *Cvars) seta(cs *cmd.Commands) func(a cbuf.Arguments) error {
 				conlog.Printf("conflict with command\n")
 				return nil
 			}
-			if cv, ok := (*c)[name]; ok {
+			if cv, ok := c.Get(name); ok {
 				if !cv.rom {
 					cv.seta = true
 					cv.archive = true
 				}
 				cv.SetByString(value)
 			} else {
-				cv := New(name, value, NONE)
-				(*c)[name] = cv
+				ln := strings.ToLower(name)
+				cv := New(ln, value, NONE)
+				(*c)[ln] = cv
 				cv.seta = true
 				cv.archive = true
 				cv.user = true
@@ -245,7 +254,7 @@ func (c *Cvars) toggle() func(a cbuf.Arguments) error {
 		switch len(args) {
 		case 1:
 			arg := args[0].String()
-			if cv, ok := (*c)[arg]; ok {
+			if cv, ok := c.Get(arg); ok {
 				cv.Toggle()
 			} else {
 				slog.Debug("toggle: Cvar not found", slog.String("cvar", arg))
@@ -259,7 +268,7 @@ func (c *Cvars) toggle() func(a cbuf.Arguments) error {
 }
 
 func (c *Cvars) incr(n string, v float32) {
-	if cv, ok := (*c)[n]; ok {
+	if cv, ok := c.Get(n); ok {
 		cv.SetValue(cv.Value() + v)
 	} else {
 		slog.Debug("Incr: Cvar not found", slog.String("cvar", n))
@@ -290,7 +299,7 @@ func (c *Cvars) reset() func(a cbuf.Arguments) error {
 		switch len(args) {
 		case 1:
 			arg := args[0].String()
-			if cv, ok := (*c)[arg]; ok {
+			if cv, ok := c.Get(arg); ok {
 				cv.Reset()
 			} else {
 				slog.Debug("Reset: Cvar not found", slog.String("cvar", arg))
@@ -375,7 +384,7 @@ func (c *Cvars) cycle() func(a cbuf.Arguments) error {
 			conlog.Printf("cycle <cvar> <value list>: cycle cvar through a list of values\n")
 			return nil
 		}
-		cv, ok := (*c)[args[0].String()]
+		cv, ok := c.Get(args[0].String())
 		if !ok {
 			conlog.Printf("Cvar_Set: variable %v not found\n", args[0].String())
 			return nil
