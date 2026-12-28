@@ -241,6 +241,10 @@ func (c *Cvars) set(cs *cmd.Commands) func(a cbuf.Arguments) error {
 		switch {
 		case len(args) >= 2:
 			name, value := args[0].String(), args[1].String()
+			if !isValidConfigName(name) {
+				conlog.Printf("invalid cvar name %q\n", name)
+				return nil
+			}
 			if cs.Exists(name) {
 				conlog.Printf("conflict with command\n")
 				return nil
@@ -266,6 +270,10 @@ func (c *Cvars) seta(cs *cmd.Commands) func(a cbuf.Arguments) error {
 		switch {
 		case len(args) >= 2:
 			name, value := args[0].String(), args[1].String()
+			if !isValidConfigName(name) {
+				conlog.Printf("invalid cvar name %q\n", name)
+				return nil
+			}
 			if cs.Exists(name) {
 				conlog.Printf("conflict with command\n")
 				return nil
