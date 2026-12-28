@@ -622,20 +622,18 @@ func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks 
 				continue
 			}
 			resetDeadline = true
-			if sequence == receiveSequence && (reliableBuf.Len()-1)+reader.Len() > MAX_MSGLEN {
+			if sequence != receiveSequence {
+				// Duplicate of an already-received packet; re-ACK without re-delivering.
+				ack.Reset()
+				binary.Write(&ack, binary.BigEndian, uint32(8|NETFLAG_ACK))
+				binary.Write(&ack, binary.BigEndian, uint32(sequence))
+				c.Write(ack.Bytes())
+				continue
+			}
+			if (reliableBuf.Len()-1)+reader.Len() > MAX_MSGLEN {
 				log.Printf("Reliable message exceeded MAX_MSGLEN (%d)", MAX_MSGLEN)
 				return
 			}
-			// ACK the expected packet or a duplicate resend whose previous ACK was lost.
-			ack.Reset()
-			binary.Write(&ack, binary.BigEndian, uint32(8|NETFLAG_ACK))
-			binary.Write(&ack, binary.BigEndian, uint32(sequence))
-			c.Write(ack.Bytes())
-			if sequence != receiveSequence {
-				// Duplicate of an already-received packet; ignore payload.
-				continue
-			}
-			receiveSequence++
 			io.Copy(&reliableBuf, reader)
 			if flags&NETFLAG_EOM != 0 {
 				// we need to pass the information of reliable forward, add the 1
@@ -652,6 +650,11 @@ func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks 
 				reliableBuf.Reset()
 				reliableBuf.WriteByte(1)
 			}
+			receiveSequence++
+			ack.Reset()
+			binary.Write(&ack, binary.BigEndian, uint32(8|NETFLAG_ACK))
+			binary.Write(&ack, binary.BigEndian, uint32(sequence))
+			c.Write(ack.Bytes())
 			continue
 		}
 	}

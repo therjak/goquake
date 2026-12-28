@@ -698,7 +698,7 @@ func TestUDPReadUnblocksOnCloseWhenBufferFull(t *testing.T) {
 	}()
 
 	ackBuf := make([]byte, 8)
-	writeReliable := func(seq uint32) {
+	writeReliable := func(seq uint32, readAck bool) {
 		var buf bytes.Buffer
 		binary.Write(&buf, binary.BigEndian, uint32(9|NETFLAG_DATA|NETFLAG_EOM))
 		binary.Write(&buf, binary.BigEndian, seq)
@@ -706,14 +706,16 @@ func TestUDPReadUnblocksOnCloseWhenBufferFull(t *testing.T) {
 		if _, err := c2.Write(buf.Bytes()); err != nil {
 			t.Fatalf("c2.Write(%d) failed: %v", seq, err)
 		}
-		if _, err := c2.Read(ackBuf); err != nil {
-			t.Fatalf("c2.Read(ack %d) failed: %v", seq, err)
+		if readAck {
+			if _, err := c2.Read(ackBuf); err != nil {
+				t.Fatalf("c2.Read(ack %d) failed: %v", seq, err)
+			}
 		}
 	}
 
-	// First packet fills rel; second packet blocks readUDP on rel <- m.
-	writeReliable(0)
-	writeReliable(1)
+	// First packet fills rel and is ACKed; second packet blocks readUDP on rel <- m before ACKing.
+	writeReliable(0, true)
+	writeReliable(1, false)
 
 	close(closed)
 	c1.Close()
@@ -2265,5 +2267,80 @@ func TestConnectionAddressNonUDPConn(t *testing.T) {
 
 	if got := conn.Address(); got != "pipe" {
 		t.Fatalf("conn.Address() = %q, want %q", got, "pipe")
+	}
+}
+
+func TestUDPReadReliableAckWaitsForQueueSpace(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+
+	rel := make(chan msg, 1)
+	unrel := make(chan msg, 1)
+	acks := make(chan uint32, 1)
+	closed := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		readUDP(c1, rel, unrel, acks, closed, nil)
+	}()
+	defer func() {
+		close(closed)
+		c1.Close()
+		<-done
+	}()
+
+	sendReliable := func(seq uint32, payload byte) {
+		t.Helper()
+		var buf bytes.Buffer
+		binary.Write(&buf, binary.BigEndian, uint32(9|NETFLAG_DATA|NETFLAG_EOM))
+		binary.Write(&buf, binary.BigEndian, seq)
+		buf.WriteByte(payload)
+		if err := c2.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Fatalf("SetWriteDeadline failed: %v", err)
+		}
+		if _, err := c2.Write(buf.Bytes()); err != nil {
+			t.Fatalf("c2.Write(%d) failed: %v", seq, err)
+		}
+	}
+
+	ackBuf := make([]byte, 8)
+	// Packet 0 fills rel and is immediately ACKed.
+	sendReliable(0, 0xaa)
+	if err := c2.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatalf("SetReadDeadline failed: %v", err)
+	}
+	if _, err := c2.Read(ackBuf); err != nil {
+		t.Fatalf("c2.Read(ack 0) failed: %v", err)
+	}
+	wantAck0 := []byte{0, 2, 0, 8, 0, 0, 0, 0}
+	if !bytes.Equal(ackBuf, wantAck0) {
+		t.Fatalf("ack 0 = %x, want %x", ackBuf, wantAck0)
+	}
+
+	// Packet 1 cannot be queued while rel is full, so its ACK must be withheld.
+	sendReliable(1, 0xbb)
+	if err := c2.SetReadDeadline(time.Now().Add(50 * time.Millisecond)); err != nil {
+		t.Fatalf("SetReadDeadline failed: %v", err)
+	}
+	if n, err := c2.Read(ackBuf); err == nil {
+		t.Fatalf("received premature ACK for seq 1 while rel was full: %x", ackBuf[:n])
+	}
+
+	// Draining packet 0 frees space; packet 1 is queued and then ACKed.
+	if got := <-rel; !bytes.Equal(got.data, []byte{1, 0xaa}) {
+		t.Fatalf("first message = %x, want 01aa", got.data)
+	}
+	if err := c2.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatalf("SetReadDeadline failed: %v", err)
+	}
+	if _, err := c2.Read(ackBuf); err != nil {
+		t.Fatalf("c2.Read(ack 1) failed: %v", err)
+	}
+	wantAck1 := []byte{0, 2, 0, 8, 0, 0, 0, 1}
+	if !bytes.Equal(ackBuf, wantAck1) {
+		t.Fatalf("ack 1 = %x, want %x", ackBuf, wantAck1)
+	}
+	if got := <-rel; !bytes.Equal(got.data, []byte{1, 0xbb}) {
+		t.Fatalf("second message = %x, want 01bb", got.data)
 	}
 }
