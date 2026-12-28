@@ -2344,3 +2344,40 @@ func TestUDPReadReliableAckWaitsForQueueSpace(t *testing.T) {
 		t.Fatalf("second message = %x, want 01bb", got.data)
 	}
 }
+
+type writeFailConn struct {
+	net.Conn
+	writeErr error
+}
+
+func (c *writeFailConn) Write([]byte) (int, error) {
+	return 0, c.writeErr
+}
+
+func TestUDPReadExitsOnAckWriteError(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+
+	rel := make(chan msg, 1)
+	unrel := make(chan msg, 1)
+	acks := make(chan uint32, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		readUDP(&writeFailConn{Conn: c1, writeErr: errors.New("write boom")}, rel, unrel, acks, nil, nil)
+	}()
+
+	var buf bytes.Buffer
+	binary.Write(&buf, binary.BigEndian, uint32(9|NETFLAG_DATA|NETFLAG_EOM))
+	binary.Write(&buf, binary.BigEndian, uint32(0))
+	buf.WriteByte(0x42)
+	if _, err := c2.Write(buf.Bytes()); err != nil {
+		t.Fatalf("c2.Write failed: %v", err)
+	}
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("readUDP did not exit after ACK write error")
+	}
+}
