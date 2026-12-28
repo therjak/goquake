@@ -64,8 +64,7 @@ var (
 	GlPolyBlend           = cvar.New("gl_polyblend", "1", cvar.NONE)
 	GlSmoothModels        = cvar.New("gl_smoothmodels", "1", cvar.NONE)
 	GlSubdivideSize       = cvar.New("gl_subdivide_size", "128", cvar.ARCHIVE)
-	// correct value is filled in later.
-	GlTextureMode          = cvar.New("gl_texturemode", "", cvar.ARCHIVE)
+	GlTextureMode          = cvar.New("gl_texturemode", "GL_LINEAR_MIPMAP_LINEAR", cvar.ARCHIVE)
 	GlTextureAnisotropy    = cvar.New("gl_texture_anisotropy", "1", cvar.ARCHIVE)
 	GlTripleBuffer         = cvar.New("gl_triplebuffer", "1", cvar.ARCHIVE)
 	GlZFix                 = cvar.New("gl_zfix", "0", cvar.NONE)
