@@ -139,7 +139,12 @@ func (c *Connection) ConnectTime() time.Time {
 
 func (c *Connection) Address() string {
 	if c.con != nil {
-		return c.con.RemoteAddr().(*net.UDPAddr).IP.String()
+		if raddr := c.con.RemoteAddr(); raddr != nil {
+			if uaddr, ok := raddr.(*net.UDPAddr); ok {
+				return uaddr.IP.String()
+			}
+			return raddr.String()
+		}
 	}
 	// For the loopback variant
 	return c.addr
