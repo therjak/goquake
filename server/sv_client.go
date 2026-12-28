@@ -130,7 +130,8 @@ func (s *Server) checkForNewClients() error {
 			return nil
 		}
 		foundFree := false
-		for _, c := range sv_clients {
+		for i := 0; i < svs.maxClients; i++ {
+			c := sv_clients[i]
 			if c.active {
 				continue
 			}

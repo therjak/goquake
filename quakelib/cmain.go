@@ -88,14 +88,10 @@ func CallCMain() error {
 	}
 
 	net.SetPort(cmdl.Port())
-	clients := svTODO.MaxClientsLimit()
-	if !cmdl.Dedicated() {
-		clients++
-	}
 	if cmdl.Listen() || cmdl.Dedicated() {
 		log.Printf("Listening to network")
-		net.Listen(clients)
-		defer net.StopListen()
+		svTODO.Listen()
+		defer svTODO.StopListen()
 	}
 
 	if err := serverInit(); err != nil {
