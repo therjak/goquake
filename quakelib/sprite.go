@@ -78,6 +78,9 @@ func (r *qRenderer) DrawSpriteModel(e *Entity, m *spr.Model) {
 	case spr.SPR_FACING_UPRIGHT:
 		fwd := vec.Sub(e.Origin, qRefreshRect.viewOrg)
 		fwd[2] = 0
+		if vec.Dot(fwd, fwd) < 1e-6 {
+			return
+		}
 		fwd = fwd.Normalize()
 		sRight = vec.Vec3{
 			fwd[1],
