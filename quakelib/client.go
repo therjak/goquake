@@ -516,7 +516,11 @@ func (c *ClientStatic) disconnectClient() error {
 			if err != nil {
 				sendErr = err
 			} else if c.connection != nil {
-				c.connection.SendUnreliableMessage(b)
+				for range 3 {
+					if c.connection.SendUnreliableMessage(b) == -1 {
+						break
+					}
+				}
 			}
 			cls.outProto.Reset()
 		}

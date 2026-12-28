@@ -2422,3 +2422,205 @@ func TestUDPReadExitsOnAckWriteError(t *testing.T) {
 		t.Fatal("readUDP did not exit after ACK write error")
 	}
 }
+
+func TestUDPCloseFlushesQueuedUnreliable(t *testing.T) {
+	recvConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("ListenUDP failed: %v", err)
+	}
+	defer recvConn.Close()
+
+	sendConn, err := net.DialUDP("udp4", nil, recvConn.LocalAddr().(*net.UDPAddr))
+	if err != nil {
+		t.Fatalf("DialUDP failed: %v", err)
+	}
+
+	conn := newUDPConnection(sendConn)
+	payload := []byte{0x02} // clc_disconnect
+	for i := range 3 {
+		if got := conn.SendUnreliableMessage(payload); got != 1 {
+			t.Fatalf("SendUnreliableMessage(%d) = %d, want 1", i, got)
+		}
+	}
+	conn.Close()
+
+	if err := recvConn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatalf("SetReadDeadline failed: %v", err)
+	}
+	buf := make([]byte, 64)
+	for seq := range uint32(3) {
+		n, err := recvConn.Read(buf)
+		if err != nil {
+			t.Fatalf("Read packet %d failed: %v", seq, err)
+		}
+		want := []byte{0x00, 0x10, 0x00, 0x09, 0x00, 0x00, 0x00, byte(seq), 0x02}
+		if !bytes.Equal(buf[:n], want) {
+			t.Fatalf("packet %d = %x, want %x", seq, buf[:n], want)
+		}
+	}
+}
+
+func TestUDPCloseFlushesQueuedReliable(t *testing.T) {
+	recvConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("ListenUDP failed: %v", err)
+	}
+	defer recvConn.Close()
+
+	sendConn, err := net.DialUDP("udp4", nil, recvConn.LocalAddr().(*net.UDPAddr))
+	if err != nil {
+		t.Fatalf("DialUDP failed: %v", err)
+	}
+
+	conn := newUDPConnection(sendConn)
+	payload := []byte{0x02} // svc_disconnect
+	if got := conn.SendMessage(payload); got != 1 {
+		t.Fatalf("SendMessage = %d, want 1", got)
+	}
+	conn.Close()
+
+	if err := recvConn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatalf("SetReadDeadline failed: %v", err)
+	}
+	buf := make([]byte, 64)
+	n, err := recvConn.Read(buf)
+	if err != nil {
+		t.Fatalf("Read reliable packet failed: %v", err)
+	}
+	// NETFLAG_DATA | NETFLAG_EOM = 0x00090000, len = 9, seq = 0, payload = 0x02
+	want := []byte{0x00, 0x09, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x02}
+	if !bytes.Equal(buf[:n], want) {
+		t.Fatalf("packet = %x, want %x", buf[:n], want)
+	}
+}
+
+func TestUDPCloseBoundedOnBlockedWrite(t *testing.T) {
+	netMu.Lock()
+	origTimeout := closeFlushTimeout
+	closeFlushTimeout = 20 * time.Millisecond
+	netMu.Unlock()
+	t.Cleanup(func() {
+		netMu.Lock()
+		closeFlushTimeout = origTimeout
+		netMu.Unlock()
+	})
+
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+
+	conn := newUDPConnection(c1)
+	if got := conn.SendUnreliableMessage([]byte{0x02}); got != 1 {
+		t.Fatalf("SendUnreliableMessage = %d, want 1", got)
+	}
+
+	start := time.Now()
+	conn.Close()
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("Close() took %v, expected bounded flush timeout", elapsed)
+	}
+}
+
+func TestUDPCloseFlushesWithIncomingTraffic(t *testing.T) {
+	for iter := range 20 {
+		recvConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+		if err != nil {
+			t.Fatalf("iter %d: ListenUDP failed: %v", iter, err)
+		}
+
+		sendConn, err := net.DialUDP("udp4", nil, recvConn.LocalAddr().(*net.UDPAddr))
+		if err != nil {
+			recvConn.Close()
+			t.Fatalf("iter %d: DialUDP failed: %v", iter, err)
+		}
+
+		conn := newUDPConnection(sendConn)
+		clientAddr := sendConn.LocalAddr().(*net.UDPAddr)
+
+		// Continuously send incoming unreliable packets so readUDPWithActivity is
+		// active and likely to observe <-closed concurrently with Close().
+		stopFlood := make(chan struct{})
+		floodDone := make(chan struct{})
+		go func() {
+			defer close(floodDone)
+			var pkt [9]byte
+			binary.BigEndian.PutUint32(pkt[0:4], uint32(9|NETFLAG_UNRELIABLE))
+			pkt[8] = 0x01
+			for seq := uint32(0); ; seq++ {
+				select {
+				case <-stopFlood:
+					return
+				default:
+				}
+				binary.BigEndian.PutUint32(pkt[4:8], seq)
+				if _, err := recvConn.WriteToUDP(pkt[:], clientAddr); err != nil {
+					return
+				}
+			}
+		}()
+
+		payload := []byte{0x02} // clc_disconnect
+		for i := range 3 {
+			if got := conn.SendUnreliableMessage(payload); got != 1 {
+				close(stopFlood)
+				<-floodDone
+				conn.Close()
+				recvConn.Close()
+				t.Fatalf("iter %d: SendUnreliableMessage(%d) = %d, want 1", iter, i, got)
+			}
+		}
+		conn.Close()
+		close(stopFlood)
+		<-floodDone
+
+		if err := recvConn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+			recvConn.Close()
+			t.Fatalf("iter %d: SetReadDeadline failed: %v", iter, err)
+		}
+		buf := make([]byte, 64)
+		for seq := range uint32(3) {
+			n, err := recvConn.Read(buf)
+			if err != nil {
+				recvConn.Close()
+				t.Fatalf("iter %d: Read packet %d failed: %v", iter, seq, err)
+			}
+			want := []byte{0x00, 0x10, 0x00, 0x09, 0x00, 0x00, 0x00, byte(seq), 0x02}
+			if !bytes.Equal(buf[:n], want) {
+				recvConn.Close()
+				t.Fatalf("iter %d: packet %d = %x, want %x", iter, seq, buf[:n], want)
+			}
+		}
+		recvConn.Close()
+	}
+}
+
+func TestUDPCloseZeroTimeoutDoesNotDeadlockOnBlockedWrite(t *testing.T) {
+	netMu.Lock()
+	origTimeout := closeFlushTimeout
+	closeFlushTimeout = 0
+	netMu.Unlock()
+	t.Cleanup(func() {
+		netMu.Lock()
+		closeFlushTimeout = origTimeout
+		netMu.Unlock()
+	})
+
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+
+	conn := newUDPConnection(c1)
+	if got := conn.SendUnreliableMessage([]byte{0x02}); got != 1 {
+		t.Fatalf("SendUnreliableMessage = %d, want 1", got)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		conn.Close()
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Close() deadlocked when closeFlushTimeout <= 0")
+	}
+}
