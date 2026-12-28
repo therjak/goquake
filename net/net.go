@@ -203,18 +203,58 @@ func resolveUDPAddrs(host string, port int) ([]*net.UDPAddr, error) {
 	return append(ipv4s, ipv6s...), nil
 }
 
+func udpAddrToAddrPort(a *net.UDPAddr) (netip.AddrPort, bool) {
+	if a == nil {
+		return netip.AddrPort{}, false
+	}
+	ap := a.AddrPort()
+	if !ap.IsValid() {
+		return netip.AddrPort{}, false
+	}
+	return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()), true
+}
+
+// udpPeerConn wraps an unconnected *net.UDPConn scoped to a single remote peer,
+// allowing the client to reuse its handshake socket without closing and rebinding
+// its local port.
+type udpPeerConn struct {
+	conn      *net.UDPConn
+	raddr     *net.UDPAddr
+	raddrPort netip.AddrPort
+}
+
+func (c *udpPeerConn) Read(b []byte) (int, error) {
+	for {
+		n, from, err := c.conn.ReadFromUDPAddrPort(b)
+		if err != nil {
+			return 0, err
+		}
+		if netip.AddrPortFrom(from.Addr().Unmap(), from.Port()) != c.raddrPort {
+			continue
+		}
+		return n, nil
+	}
+}
+
+func (c *udpPeerConn) Write(b []byte) (int, error) {
+	return c.conn.WriteToUDPAddrPort(b, c.raddrPort)
+}
+
+func (c *udpPeerConn) Close() error                       { return c.conn.Close() }
+func (c *udpPeerConn) LocalAddr() net.Addr                { return c.conn.LocalAddr() }
+func (c *udpPeerConn) RemoteAddr() net.Addr               { return c.raddr }
+func (c *udpPeerConn) SetDeadline(t time.Time) error      { return c.conn.SetDeadline(t) }
+func (c *udpPeerConn) SetReadDeadline(t time.Time) error  { return c.conn.SetReadDeadline(t) }
+func (c *udpPeerConn) SetWriteDeadline(t time.Time) error { return c.conn.SetWriteDeadline(t) }
+
 func udpConnect(host string, port int) (*Connection, error) {
 	h, p, err := splitHostPort(host, port)
 	if err != nil {
 		return nil, fmt.Errorf("Handshake failed: %w", err)
 	}
-	laddr, raddr, err := handShake(h, p)
+	c, err := handShake(h, p)
 	if err != nil {
 		return nil, fmt.Errorf("Handshake failed: %w", err)
-	}
-	c, err := net.DialUDP(udpNetwork(raddr.IP), laddr, raddr)
-	if err != nil {
-		return nil, fmt.Errorf("Could not connect to host %v: %w", host, err)
 	}
 
 	return newUDPConnection(c), nil
@@ -311,81 +351,111 @@ const (
 	connectRequest = "\x80\x00\x00\x0c\x01QUAKE\x00\x03"
 )
 
-func handShake(host string, port int) (*net.UDPAddr, *net.UDPAddr, error) {
+func handShake(host string, port int) (net.Conn, error) {
 	addrs, err := resolveUDPAddrs(host, port)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	var errs []error
 	for _, radd := range addrs {
-		laddr, raddr, err := handShakeAddr(radd)
+		c, err := handShakeAddr(radd)
 		if err == nil {
-			return laddr, raddr, nil
+			return c, nil
 		}
 		if _, ok := errors.AsType[*rejectError](err); ok {
-			return nil, nil, err
+			return nil, err
 		}
 		errs = append(errs, fmt.Errorf("%s: %w", radd.String(), err))
 	}
-	return nil, nil, errors.Join(errs...)
+	return nil, errors.Join(errs...)
 }
 
-func handShakeAddr(radd *net.UDPAddr) (*net.UDPAddr, *net.UDPAddr, error) {
-	c, err := net.DialUDP(udpNetwork(radd.IP), nil, radd)
-	if err != nil {
-		return nil, nil, fmt.Errorf("Could not connect to host %v: %w", radd, err)
+func handShakeAddr(radd *net.UDPAddr) (net.Conn, error) {
+	target, ok := udpAddrToAddrPort(radd)
+	if !ok {
+		return nil, fmt.Errorf("Invalid remote address %v", radd)
 	}
-	defer c.Close()
+	c, err := net.ListenUDP(udpNetwork(radd.IP), nil)
+	if err != nil {
+		return nil, fmt.Errorf("Could not connect to host %v: %w", radd, err)
+	}
+	success := false
+	defer func() {
+		if !success {
+			c.Close()
+		}
+	}()
 
 	if err := c.SetReadDeadline(time.Now().Add(handshakeTimeout)); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
-	i, err := c.Write([]byte(connectRequest))
+	i, err := c.WriteToUDPAddrPort([]byte(connectRequest), target)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	if i != 0x0c {
-		return nil, nil, fmt.Errorf("Did not send full message")
+	if i != len(connectRequest) {
+		return nil, fmt.Errorf("Did not send full message")
 	}
 
 	b := make([]byte, maxMessage)
-	i, err = c.Read(b)
-	if err != nil {
-		return nil, nil, err
+	for {
+		var from netip.AddrPort
+		i, from, err = c.ReadFromUDPAddrPort(b)
+		if err != nil {
+			return nil, err
+		}
+		if netip.AddrPortFrom(from.Addr().Unmap(), from.Port()) == target {
+			break
+		}
 	}
 	if i < 5 {
-		return nil, nil, fmt.Errorf("Return too small: %v", i)
+		return nil, fmt.Errorf("Return too small: %v", i)
 	}
 	msg := *bytes.NewBuffer(b[:i])
 	var control uint32
 	binary.Read(&msg, binary.BigEndian, &control)
 	if control&NETFLAG_FLAG_MASK != NETFLAG_CTL ||
 		control&NETFLAG_LENGTH_MASK != uint32(i) {
-		return nil, nil, fmt.Errorf("Error in reply")
+		return nil, fmt.Errorf("Error in reply")
 	}
 	ack, _ := msg.ReadByte()
 	if ack == CCREP_REJECT {
 		s, err := msg.ReadString(0x00)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		return nil, nil, &rejectError{reason: strings.TrimSuffix(s, "\x00")}
+		return nil, &rejectError{reason: strings.TrimSuffix(s, "\x00")}
 	}
 	if ack != CCREP_ACCEPT {
-		return nil, nil, fmt.Errorf("Bad Response")
+		return nil, fmt.Errorf("Bad Response")
 	}
 	if msg.Len() < 4 {
-		return nil, nil, fmt.Errorf("Return too small: %v", i)
+		return nil, fmt.Errorf("Return too small: %v", i)
 	}
 
 	var sockAddr uint32
 	binary.Read(&msg, binary.LittleEndian, &sockAddr)
-	laddr := c.LocalAddr().(*net.UDPAddr)
-	raddr := c.RemoteAddr().(*net.UDPAddr)
-	raddr.Port = int(sockAddr)
-	return laddr, raddr, nil
+	if sockAddr < 1 || sockAddr > 65535 {
+		return nil, fmt.Errorf("Invalid port in reply: %d", sockAddr)
+	}
+	if err := c.SetReadDeadline(time.Time{}); err != nil {
+		return nil, err
+	}
+
+	peerPort := uint16(sockAddr)
+	raddr := &net.UDPAddr{
+		IP:   append(net.IP(nil), radd.IP...),
+		Port: int(peerPort),
+		Zone: radd.Zone,
+	}
+	success = true
+	return &udpPeerConn{
+		conn:      c,
+		raddr:     raddr,
+		raddrPort: netip.AddrPortFrom(target.Addr(), peerPort),
+	}, nil
 }
 
 func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks chan<- uint32, closed <-chan struct{}, peerClosed <-chan struct{}) {
@@ -767,7 +837,11 @@ func CheckNewConnections() *Connection {
 		out := bytes.NewBuffer([]byte{0x80, 0x00, 0x00, 0x09, CCREP_ACCEPT})
 		//Why little? I guess original did the conversion twice...
 		binary.Write(out, binary.LittleEndian, uint32(i))
-		go req.conn.WriteToUDP(out.Bytes(), req.addr)
+		if _, err := req.conn.WriteToUDP(out.Bytes(), req.addr); err != nil {
+			log.Printf("Error sending CCREP_ACCEPT to %v: %v", req.addr, err)
+			newConn.Close()
+			return nil
+		}
 
 		client := newUDPConnection(newConn)
 
