@@ -341,8 +341,99 @@ func TestUDPWriteReliable(t *testing.T) {
 	acks <- 1 // ack the 0,0,0,1
 }
 
+func TestUDPWriteReliableSplitAtMTU(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+	reliableIn := make(chan msg, 1)
+	unreliableIn := make(chan msg, 1)
+	acks := make(chan uint32, 1)
+	reliableReady := make(chan struct{}, 1)
+	defer close(acks)
+	go writeUDP(c1, reliableIn, unreliableIn, acks, reliableReady, nil, nil)
+
+	payload := make([]byte, DATAGRAM_MTU*2+5)
+	for i := range payload {
+		payload[i] = byte(i % 251)
+	}
+	m := make([]byte, len(payload)+1)
+	m[0] = 1
+	copy(m[1:], payload)
+	reliableIn <- msg{data: m}
+
+	wantChunks := []struct {
+		seq   uint32
+		flags uint32
+		data  []byte
+	}{
+		{seq: 0, flags: NETFLAG_DATA, data: payload[:DATAGRAM_MTU]},
+		{seq: 1, flags: NETFLAG_DATA, data: payload[DATAGRAM_MTU : DATAGRAM_MTU*2]},
+		{seq: 2, flags: NETFLAG_DATA | NETFLAG_EOM, data: payload[DATAGRAM_MTU*2:]},
+	}
+
+	got := make([]byte, DATAGRAM_MTU+64)
+	for i, wc := range wantChunks {
+		n, err := c2.Read(got)
+		if err != nil {
+			t.Fatalf("fragment %d read failed: %v", i, err)
+		}
+		if n != len(wc.data)+8 {
+			t.Fatalf("fragment %d len = %d, want %d", i, n, len(wc.data)+8)
+		}
+		header := binary.BigEndian.Uint32(got[:4])
+		seq := binary.BigEndian.Uint32(got[4:8])
+		if header != uint32(n)|wc.flags {
+			t.Fatalf("fragment %d header = %#x, want %#x", i, header, uint32(n)|wc.flags)
+		}
+		if seq != wc.seq {
+			t.Fatalf("fragment %d seq = %d, want %d", i, seq, wc.seq)
+		}
+		if !bytes.Equal(got[8:n], wc.data) {
+			t.Fatalf("fragment %d payload mismatch", i)
+		}
+		acks <- wc.seq
+		if i < len(wantChunks)-1 {
+			select {
+			case <-reliableReady:
+				t.Fatalf("reliableReady signaled early after fragment %d", i)
+			default:
+			}
+		}
+	}
+
+	select {
+	case <-reliableReady:
+	case <-time.After(time.Second):
+		t.Fatal("reliableReady not signaled after final fragment ACK")
+	}
+}
+
+func TestUDPWriteUnreliableRejectsOversized(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+	conn := newUDPConnection(c1)
+	defer conn.Close()
+
+	oversized := make([]byte, maxMessage-8+1)
+	if got := conn.SendUnreliableMessage(oversized); got != 0 {
+		t.Fatalf("SendUnreliableMessage(oversized) = %d, want 0", got)
+	}
+
+	// A normal unreliable message afterwards must still be sent cleanly with seq 0.
+	if got := conn.SendUnreliableMessage([]byte{0x12, 0x34}); got != 1 {
+		t.Fatalf("SendUnreliableMessage(small) = %d, want 1", got)
+	}
+	buf := make([]byte, 64)
+	n, err := c2.Read(buf)
+	if err != nil {
+		t.Fatalf("c2.Read failed: %v", err)
+	}
+	want := []byte{0, 0x10, 0, 10, 0, 0, 0, 0, 0x12, 0x34}
+	if !bytes.Equal(buf[:n], want) {
+		t.Fatalf("got %x, want %x", buf[:n], want)
+	}
+}
+
 // Missing tests:
-// Long UDPWriteReliable with split message (needs message at least 32001 long)
 // Resend case if no ack for UDPWriteReliable (find good way to mock the timer)
 
 func TestLoopbackConcurrentSendReceiveClose(t *testing.T) {
