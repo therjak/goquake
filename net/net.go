@@ -581,19 +581,22 @@ func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks 
 			}
 			continue
 		} else if flags&NETFLAG_DATA != 0 {
+			if sequence > receiveSequence {
+				// Out-of-order future packet; drop without ACKing.
+				continue
+			}
 			resetDeadline = true
 			if sequence == receiveSequence && (reliableBuf.Len()-1)+reader.Len() > MAX_MSGLEN {
 				log.Printf("Reliable message exceeded MAX_MSGLEN (%d)", MAX_MSGLEN)
 				return
 			}
-			// We may have received this packet already but the ack was not received.
+			// ACK the expected packet or a duplicate resend whose previous ACK was lost.
 			ack.Reset()
 			binary.Write(&ack, binary.BigEndian, uint32(8|NETFLAG_ACK))
 			binary.Write(&ack, binary.BigEndian, uint32(sequence))
 			c.Write(ack.Bytes())
 			if sequence != receiveSequence {
-				// not the packet we expect, ignore,
-				// could be a resend because of missed ACK
+				// Duplicate of an already-received packet; ignore payload.
 				continue
 			}
 			receiveSequence++

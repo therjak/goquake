@@ -1723,3 +1723,62 @@ func TestUDPWriteReliableResendAndTimeout(t *testing.T) {
 		}
 	})
 }
+
+func TestUDPReadReliableFuturePacketNotAcked(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+	out := make(chan msg, 2)
+	unrel := make(chan msg, 1)
+	acks := make(chan uint32, 1)
+	go readUDP(c1, out, unrel, acks, nil, nil)
+
+	writeReliable := func(seq uint32, payload byte) {
+		t.Helper()
+		var buf bytes.Buffer
+		binary.Write(&buf, binary.BigEndian, uint32(9|NETFLAG_DATA|NETFLAG_EOM))
+		binary.Write(&buf, binary.BigEndian, seq)
+		buf.WriteByte(payload)
+		if err := c2.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Fatalf("SetWriteDeadline failed: %v", err)
+		}
+		if _, err := c2.Write(buf.Bytes()); err != nil {
+			t.Fatalf("c2.Write(seq=%d) failed: %v", seq, err)
+		}
+	}
+
+	// Send future seq=1 while receiver expects seq=0: must be dropped without ACKing.
+	// Because net.Pipe is synchronous, writing seq=0 next would time out if readUDP tried to ACK seq=1.
+	writeReliable(1, 0xbb)
+	writeReliable(0, 0xaa)
+
+	if err := c2.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatalf("SetReadDeadline failed: %v", err)
+	}
+	ackBuf := make([]byte, 8)
+	if n, err := c2.Read(ackBuf); err != nil || n != 8 {
+		t.Fatalf("c2.Read(ack 0) failed: n=%d err=%v", n, err)
+	}
+	wantAck0 := []byte{0, 2, 0, 8, 0, 0, 0, 0}
+	if !bytes.Equal(ackBuf, wantAck0) {
+		t.Fatalf("ack = %x, want %x", ackBuf, wantAck0)
+	}
+
+	got := <-out
+	if !bytes.Equal(got.data, []byte{1, 0xaa}) {
+		t.Fatalf("delivered = %x, want 01aa", got.data)
+	}
+
+	// Duplicate seq=0 (< receiveSequence) must still be ACKed without re-delivering.
+	writeReliable(0, 0xaa)
+	if n, err := c2.Read(ackBuf); err != nil || n != 8 {
+		t.Fatalf("c2.Read(dup ack 0) failed: n=%d err=%v", n, err)
+	}
+	if !bytes.Equal(ackBuf, wantAck0) {
+		t.Fatalf("dup ack = %x, want %x", ackBuf, wantAck0)
+	}
+	select {
+	case extra := <-out:
+		t.Fatalf("unexpected duplicate delivery: %x", extra.data)
+	default:
+	}
+}
