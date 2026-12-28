@@ -1863,3 +1863,63 @@ func TestMaxClientsEnforcedAcrossLocalAndUDP(t *testing.T) {
 		t.Fatalf("reject packet = %x, want %x", buf[:n], serverFullError)
 	}
 }
+
+func TestUDPReadUnreliableWrapAndJump(t *testing.T) {
+	t.Run("sequence_window_and_wraparound", func(t *testing.T) {
+		tests := []struct {
+			name     string
+			seq      uint32
+			expected uint32
+			want     bool
+		}{
+			{name: "exact_match", seq: 10, expected: 10, want: true},
+			{name: "small_skip", seq: 15, expected: 10, want: true},
+			{name: "max_jump_allowed", seq: 10 + maxUnreliableSeqJump, expected: 10, want: true},
+			{name: "jump_too_large", seq: 10 + maxUnreliableSeqJump + 1, expected: 10, want: false},
+			{name: "spoofed_half_space", seq: 0x7fffffff, expected: 1, want: false},
+			{name: "stale_packet", seq: 9, expected: 10, want: false},
+			{name: "wrap_exact_zero", seq: 0, expected: 0, want: true},
+			{name: "wrap_across_max", seq: 1, expected: 0xfffffffe, want: true},
+			{name: "stale_across_wrap", seq: 0xffffffff, expected: 2, want: false},
+			{name: "stale_before_max", seq: 0xfffffffd, expected: 0xfffffffe, want: false},
+		}
+		for _, tc := range tests {
+			if got := isValidUnreliableSeq(tc.seq, tc.expected); got != tc.want {
+				t.Errorf("%s: isValidUnreliableSeq(%#x, %#x) = %v, want %v", tc.name, tc.seq, tc.expected, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("readUDP_drops_huge_jump_without_stalling", func(t *testing.T) {
+		c1, c2 := net.Pipe()
+		defer c2.Close()
+		rel := make(chan msg, 1)
+		out := make(chan msg, 4)
+		acks := make(chan uint32, 1)
+		go readUDP(c1, rel, out, acks, nil, nil)
+
+		sendUnrel := func(seq uint32, payload byte) {
+			t.Helper()
+			var buf bytes.Buffer
+			binary.Write(&buf, binary.BigEndian, uint32(9|NETFLAG_UNRELIABLE))
+			binary.Write(&buf, binary.BigEndian, seq)
+			buf.WriteByte(payload)
+			if _, err := c2.Write(buf.Bytes()); err != nil {
+				t.Fatalf("c2.Write(seq=%d) failed: %v", seq, err)
+			}
+		}
+
+		sendUnrel(0, 0x10)
+		if got := <-out; !bytes.Equal(got.data, []byte{2, 0x10}) {
+			t.Fatalf("seq 0 got %x, want 0210", got.data)
+		}
+
+		// Huge forward jumps must be ignored without stalling seq=1.
+		sendUnrel(0x7fffffff, 0xee)
+		sendUnrel(0xffffffff, 0xff)
+		sendUnrel(1, 0x11)
+		if got := <-out; !bytes.Equal(got.data, []byte{2, 0x11}) {
+			t.Fatalf("seq 1 got %x, want 0211", got.data)
+		}
+	})
+}

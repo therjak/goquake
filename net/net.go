@@ -369,6 +369,10 @@ const (
 	DATAGRAM_MTU = 1400
 	MAX_MSGLEN   = 64000
 	quake        = "QUAKE\x00"
+
+	// Maximum forward jump accepted for unreliable sequence numbers (with uint32 wrap-around).
+	// Prevents a single corrupted or spoofed packet from stalling all future unreliable datagrams.
+	maxUnreliableSeqJump = 1 << 16
 )
 
 const (
@@ -483,6 +487,10 @@ func handShakeAddr(radd *net.UDPAddr) (net.Conn, error) {
 	}, nil
 }
 
+func isValidUnreliableSeq(seq, expected uint32) bool {
+	return seq-expected <= maxUnreliableSeqJump
+}
+
 func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks chan<- uint32, closed <-chan struct{}, peerClosed <-chan struct{}) {
 	// Read
 	defer c.Close()
@@ -538,11 +546,11 @@ func readUDP(c net.Conn, reliableOut chan<- msg, unreliableOut chan<- msg, acks 
 		if flags&NETFLAG_CTL != 0 {
 			continue
 		} else if flags&NETFLAG_UNRELIABLE != 0 {
-			resetDeadline = true
-			if sequence < unreliableSequence {
-				// Got a stale datagram
+			if !isValidUnreliableSeq(sequence, unreliableSequence) {
+				// Stale datagram or implausible forward sequence jump.
 				continue
 			}
+			resetDeadline = true
 			unreliableSequence = sequence + 1
 			unreliableBuf.Reset()
 			// we need to pass the information of unreliable forward, add the 2
