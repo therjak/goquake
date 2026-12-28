@@ -5,6 +5,7 @@ package net
 import (
 	"bytes"
 	"encoding/binary"
+	"math"
 
 	"goquake/protocol"
 )
@@ -89,8 +90,14 @@ func (m *Message) WriteCoord(f float32, flags uint32) {
 	} else if flags&protocol.PRFL_INT32COORD != 0 {
 		m.Write(int32(rint(f * 16)))
 	} else if flags&protocol.PRFL_24BITCOORD != 0 {
-		m.Write(int16(f))
-		m.Write(uint8(rint(f*255) % 0xff))
+		whole := int(math.Floor(float64(f)))
+		frac := int(math.Round((float64(f) - float64(whole)) * 255.0))
+		if frac == 255 && whole < math.MaxInt16 {
+			whole++
+			frac = 0
+		}
+		m.Write(int16(whole))
+		m.Write(uint8(frac))
 	} else {
 		m.Write(int16(rint(f * 8)))
 	}
