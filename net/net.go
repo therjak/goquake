@@ -459,6 +459,10 @@ func readUDP(c net.Conn, out chan<- msg, acks chan<- uint32, closed <-chan struc
 			}
 			continue
 		} else if flags&NETFLAG_DATA != 0 {
+			if sequence == receiveSequence && (reliableBuf.Len()-1)+reader.Len() > MAX_MSGLEN {
+				log.Printf("Reliable message exceeded MAX_MSGLEN (%d)", MAX_MSGLEN)
+				return
+			}
 			// We may have received this packet already but the ack was not received.
 			ack.Reset()
 			binary.Write(&ack, binary.BigEndian, uint32(8|NETFLAG_ACK))

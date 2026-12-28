@@ -1067,3 +1067,90 @@ func TestRejectPackets(t *testing.T) {
 		})
 	}
 }
+
+func TestUDPReadReliableMaxMsgLen(t *testing.T) {
+	t.Run("exact_limit_succeeds", func(t *testing.T) {
+		c1, c2 := net.Pipe()
+		defer c2.Close()
+		out := make(chan msg, 1)
+		acks := make(chan uint32, 1)
+		go readUDP(c1, out, acks, nil, nil)
+
+		const chunkSize = 16000
+		payload := bytes.Repeat([]byte{0xab}, chunkSize)
+		ackBuf := make([]byte, 8)
+		var pkt bytes.Buffer
+		for seq := range uint32(MAX_MSGLEN / chunkSize) {
+			flags := uint32(NETFLAG_DATA)
+			if seq == uint32(MAX_MSGLEN/chunkSize)-1 {
+				flags |= NETFLAG_EOM
+			}
+			pkt.Reset()
+			binary.Write(&pkt, binary.BigEndian, uint32(len(payload)+8)|flags)
+			binary.Write(&pkt, binary.BigEndian, seq)
+			pkt.Write(payload)
+			if _, err := c2.Write(pkt.Bytes()); err != nil {
+				t.Fatalf("c2.Write(seq=%d) failed: %v", seq, err)
+			}
+			if _, err := c2.Read(ackBuf); err != nil {
+				t.Fatalf("c2.Read(ack seq=%d) failed: %v", seq, err)
+			}
+		}
+
+		got, ok := <-out
+		if !ok {
+			t.Fatal("out closed unexpectedly")
+		}
+		if len(got.data) != MAX_MSGLEN+1 {
+			t.Fatalf("got len %d, want %d", len(got.data), MAX_MSGLEN+1)
+		}
+	})
+
+	t.Run("exceeding_limit_closes_connection", func(t *testing.T) {
+		c1, c2 := net.Pipe()
+		defer c2.Close()
+		out := make(chan msg, 1)
+		acks := make(chan uint32, 1)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			readUDP(c1, out, acks, nil, nil)
+		}()
+
+		const chunkSize = 16000
+		payload := bytes.Repeat([]byte{0xcd}, chunkSize)
+		ackBuf := make([]byte, 8)
+		var pkt bytes.Buffer
+		// Fill up to MAX_MSGLEN without EOM.
+		for seq := range uint32(MAX_MSGLEN / chunkSize) {
+			pkt.Reset()
+			binary.Write(&pkt, binary.BigEndian, uint32(len(payload)+8)|NETFLAG_DATA)
+			binary.Write(&pkt, binary.BigEndian, seq)
+			pkt.Write(payload)
+			if _, err := c2.Write(pkt.Bytes()); err != nil {
+				t.Fatalf("c2.Write(seq=%d) failed: %v", seq, err)
+			}
+			if _, err := c2.Read(ackBuf); err != nil {
+				t.Fatalf("c2.Read(ack seq=%d) failed: %v", seq, err)
+			}
+		}
+
+		// One more byte pushes total over MAX_MSGLEN and must terminate readUDP.
+		pkt.Reset()
+		binary.Write(&pkt, binary.BigEndian, uint32(9|NETFLAG_DATA))
+		binary.Write(&pkt, binary.BigEndian, uint32(MAX_MSGLEN/chunkSize))
+		pkt.WriteByte(0x01)
+		if _, err := c2.Write(pkt.Bytes()); err != nil {
+			t.Fatalf("c2.Write(overflow) failed: %v", err)
+		}
+
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("readUDP did not exit after reliable message exceeded MAX_MSGLEN")
+		}
+		if _, ok := <-out; ok {
+			t.Fatal("expected out channel to be closed without delivering oversized message")
+		}
+	})
+}
