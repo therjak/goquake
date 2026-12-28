@@ -1782,3 +1782,84 @@ func TestUDPReadReliableFuturePacketNotAcked(t *testing.T) {
 	default:
 	}
 }
+
+func TestMaxClientsEnforcedAcrossLocalAndUDP(t *testing.T) {
+	Shutdown()
+	defer Shutdown()
+
+	origMax := MaxClients()
+	SetMaxClients(2)
+	defer SetMaxClients(origMax)
+
+	listener, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("ListenUDP failed: %v", err)
+	}
+	defer listener.Close()
+
+	acceptUDP := func() (*Connection, *net.UDPConn) {
+		t.Helper()
+		sock, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+		if err != nil {
+			t.Fatalf("client ListenUDP failed: %v", err)
+		}
+		addr := sock.LocalAddr().(*net.UDPAddr)
+		listenChan <- listenRequest{
+			addr: &net.UDPAddr{IP: append(net.IP(nil), addr.IP...), Port: addr.Port, Zone: addr.Zone},
+			conn: listener,
+		}
+		return CheckNewConnections(), sock
+	}
+
+	udp1, sock1 := acceptUDP()
+	defer sock1.Close()
+	if udp1 == nil {
+		t.Fatal("first UDP connection returned nil")
+	}
+	defer udp1.Close()
+
+	udp2, sock2 := acceptUDP()
+	defer sock2.Close()
+	if udp2 == nil {
+		t.Fatal("second UDP connection returned nil")
+	}
+	defer udp2.Close()
+
+	// All 2 slots are occupied by UDP clients; localConnect must be rejected.
+	if lc, err := Connect(LocalAddress); err == nil {
+		lc.Close()
+		t.Fatal("Connect(LOCAL) succeeded when server is full, want error")
+	}
+
+	// Free one slot; localConnect must now succeed.
+	udp1.Close()
+	localClient, err := Connect(LocalAddress)
+	if err != nil {
+		t.Fatalf("Connect(LOCAL) failed after freeing a slot: %v", err)
+	}
+	defer localClient.Close()
+	localServer := CheckNewConnections()
+	if localServer == nil {
+		t.Fatal("CheckNewConnections returned nil for local client")
+	}
+	defer localServer.Close()
+
+	// Both slots are now full (1 UDP + 1 local); a new UDP request must be rejected with serverFullError.
+	udp3, sock3 := acceptUDP()
+	defer sock3.Close()
+	if udp3 != nil {
+		udp3.Close()
+		t.Fatal("third UDP connection succeeded when server is full, want nil")
+	}
+	if err := sock3.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatalf("SetReadDeadline failed: %v", err)
+	}
+	buf := make([]byte, 64)
+	n, _, err := sock3.ReadFromUDP(buf)
+	if err != nil {
+		t.Fatalf("expected serverFullError reject packet, got read err: %v", err)
+	}
+	if !bytes.Equal(buf[:n], serverFullError) {
+		t.Fatalf("reject packet = %x, want %x", buf[:n], serverFullError)
+	}
+}
