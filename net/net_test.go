@@ -2093,3 +2093,32 @@ func TestListenClearsStateOnFatalReadError(t *testing.T) {
 		t.Fatal("Listening() = false after restarting Listen(4)")
 	}
 }
+
+func TestUDPWriteReliableRejectsOversized(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+	conn := newUDPConnection(c1)
+	defer conn.Close()
+
+	oversized := make([]byte, MAX_MSGLEN+1)
+	if got := conn.SendMessage(oversized); got != 0 {
+		t.Fatalf("SendMessage(oversized) = %d, want 0", got)
+	}
+	if !conn.CanSendMessage() {
+		t.Fatal("CanSendMessage() = false after rejecting oversized reliable message")
+	}
+
+	// A normal reliable message afterwards must still be sent cleanly with seq 0.
+	if got := conn.SendMessage([]byte{0x12, 0x34}); got != 1 {
+		t.Fatalf("SendMessage(small) = %d, want 1", got)
+	}
+	buf := make([]byte, 64)
+	n, err := c2.Read(buf)
+	if err != nil {
+		t.Fatalf("c2.Read failed: %v", err)
+	}
+	want := []byte{0, 0x09, 0, 10, 0, 0, 0, 0, 0x12, 0x34}
+	if !bytes.Equal(buf[:n], want) {
+		t.Fatalf("got %x, want %x", buf[:n], want)
+	}
+}

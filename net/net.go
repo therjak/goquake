@@ -1031,6 +1031,11 @@ func (c *Connection) SendMessage(data []byte) int {
 	default:
 	}
 
+	if c.con != nil && len(data) > MAX_MSGLEN {
+		log.Printf("Reliable message too large: %d bytes (max %d)", len(data), MAX_MSGLEN)
+		return 0
+	}
+
 	if c.reliableReady != nil {
 		select {
 		case <-c.closed:
