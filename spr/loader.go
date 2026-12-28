@@ -6,13 +6,14 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"math"
 
 	"goquake/filesystem"
 	"goquake/math/vec"
 	qm "goquake/model"
 	"goquake/palette"
 	"goquake/texture"
+
+	"github.com/chewxy/math32"
 )
 
 func init() {
@@ -68,19 +69,6 @@ type RawFrame struct {
 	Frames []*Frame
 }
 
-func floor(f float32) float32 {
-	if f < 1 {
-		return 0
-	}
-	x := math.Float32bits(f)
-	e := uint32(x>>(32-8-1))&0xFF - 127
-	// Clear the non integer bits.
-	if e < 32-8-1 {
-		x &^= 1<<(32-8-1-e) - 1
-	}
-	return math.Float32frombits(x)
-}
-
 func (r *RawFrame) Frame(t float32) *Frame {
 	if len(r.Frames) == 1 {
 		// SPR_SINGLE
@@ -88,7 +76,7 @@ func (r *RawFrame) Frame(t float32) *Frame {
 	}
 	lastFrame := r.Frames[len(r.Frames)-1]
 	fullInterval := lastFrame.interval
-	target := t - floor(t/fullInterval)*fullInterval
+	target := t - math32.Floor(t/fullInterval)*fullInterval
 	for _, f := range r.Frames {
 		if target < f.interval {
 			return f

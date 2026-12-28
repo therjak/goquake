@@ -15,16 +15,32 @@ import (
 
 var m qm.Model = &Model{}
 
-func TestFloorExact(t *testing.T) {
-	v := floor(5)
-	if v != 5 {
-		t.Errorf("floor(5) = %v", v)
+func TestRawFrameInterval(t *testing.T) {
+	f0 := &Frame{interval: 0.5}
+	f1 := &Frame{interval: 1.5}
+	f2 := &Frame{interval: 2.0}
+	rf := &RawFrame{Frames: []*Frame{f0, f1, f2}}
+
+	tests := []struct {
+		t    float32
+		want *Frame
+	}{
+		{0.0, f0},
+		{0.49, f0},
+		{0.5, f1},
+		{1.49, f1},
+		{1.5, f2},
+		{2.0, f0},   // exact wrap
+		{2.75, f1},  // wrapped > fullInterval
+		{-0.25, f2}, // negative t wraps into [1.5, 2.0)
+		{-1.75, f0}, // negative t wraps into [0.0, 0.5)
 	}
-}
-func TestFloorClose(t *testing.T) {
-	v := floor(4.999)
-	if v != 4 {
-		t.Errorf("floor(4.999) = %v", v)
+
+	for _, tc := range tests {
+		got := rf.Frame(tc.t)
+		if got != tc.want {
+			t.Errorf("Frame(%v) = %v, want %v", tc.t, got, tc.want)
+		}
 	}
 }
 
