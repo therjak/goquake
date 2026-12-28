@@ -859,10 +859,18 @@ func makeAcceptPacket(port int) []byte {
 }
 
 func CheckNewConnections() *Connection {
-	// This needs to get logic for reading from the listenChan
-	// <-listenChan
-	select {
-	case req := <-listenChan:
+	// Drain up to cap(listenChan) pending UDP requests per call so a duplicate,
+	// rejected, or failed request cannot hide subsequent UDP requests or starve
+	// loopback connections, while bounding work under a UDP connect flood.
+drain:
+	for range cap(listenChan) {
+		var req listenRequest
+		select {
+		case req = <-listenChan:
+		default:
+			break drain
+		}
+
 		log.Printf("ListenRequest from %v", req.addr.IP)
 		var existing *Connection
 		var tooMany bool
@@ -889,28 +897,30 @@ func CheckNewConnections() *Connection {
 				}
 			} else {
 				log.Printf("Let them retry")
-				// Close stale connection so server drops it and client can retry cleanly.
+				// Close stale connection and return nil so the server can drop
+				// the closed client slot before another connection is accepted.
 				existing.Close()
+				return nil
 			}
-			return nil
+			continue
 		}
 		if tooMany {
 			if _, err := req.conn.WriteToUDP(serverFullError, req.addr); err != nil {
 				log.Printf("Error sending serverFullError to %v: %v", req.addr, err)
 			}
-			return nil
+			continue
 		}
 
 		newConn, err := net.DialUDP("udp", nil, req.addr)
 		if err != nil {
 			log.Printf("Error creating connection to client: %v", err)
-			return nil
+			continue
 		}
 		laddr, ok := newConn.LocalAddr().(*net.UDPAddr)
 		if !ok {
 			log.Printf("Unexpected local address type: %T", newConn.LocalAddr())
 			newConn.Close()
-			return nil
+			continue
 		}
 		client := newUDPConnection(newConn)
 
@@ -921,7 +931,7 @@ func CheckNewConnections() *Connection {
 			if _, err := req.conn.WriteToUDP(serverFullError, req.addr); err != nil {
 				log.Printf("Error sending serverFullError to %v: %v", req.addr, err)
 			}
-			return nil
+			continue
 		}
 		conuuids[client.uuid] = client
 		netMu.Unlock()
@@ -929,12 +939,9 @@ func CheckNewConnections() *Connection {
 		if _, err := req.conn.WriteToUDP(makeAcceptPacket(laddr.Port), req.addr); err != nil {
 			log.Printf("Error sending CCREP_ACCEPT to %v: %v", req.addr, err)
 			client.Close()
-			return nil
+			continue
 		}
 		return client
-
-	default:
-		break
 	}
 
 	// loopback only

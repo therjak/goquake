@@ -1923,3 +1923,122 @@ func TestUDPReadUnreliableWrapAndJump(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckNewConnectionsDoesNotStarveOnDuplicateRequests(t *testing.T) {
+	Shutdown()
+	defer Shutdown()
+
+	origMax := MaxClients()
+	SetMaxClients(4)
+	defer SetMaxClients(origMax)
+
+	listener, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("ListenUDP(listener) failed: %v", err)
+	}
+	defer listener.Close()
+
+	sock1, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("ListenUDP(sock1) failed: %v", err)
+	}
+	defer sock1.Close()
+
+	sock2, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("ListenUDP(sock2) failed: %v", err)
+	}
+	defer sock2.Close()
+
+	enqueue := func(s *net.UDPConn) {
+		a := s.LocalAddr().(*net.UDPAddr)
+		listenChan <- listenRequest{
+			addr: &net.UDPAddr{IP: append(net.IP(nil), a.IP...), Port: a.Port, Zone: a.Zone},
+			conn: listener,
+		}
+	}
+
+	// Accept initial UDP client 1.
+	enqueue(sock1)
+	conn1 := CheckNewConnections()
+	if conn1 == nil {
+		t.Fatal("initial UDP CheckNewConnections returned nil")
+	}
+	defer conn1.Close()
+
+	// Drain initial accept packet on sock1.
+	buf := make([]byte, 32)
+	if err := sock1.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatalf("sock1.SetReadDeadline failed: %v", err)
+	}
+	if _, _, err := sock1.ReadFromUDP(buf); err != nil {
+		t.Fatalf("sock1 initial accept read failed: %v", err)
+	}
+
+	t.Run("duplicate_before_valid_udp", func(t *testing.T) {
+		enqueue(sock1) // duplicate
+		enqueue(sock2) // new valid client
+
+		conn2 := CheckNewConnections()
+		if conn2 == nil {
+			t.Fatal("CheckNewConnections returned nil despite valid UDP request behind duplicate")
+		}
+		defer conn2.Close()
+
+		if raddr := conn2.con.RemoteAddr().(*net.UDPAddr); !sameUDPAddr(raddr, sock2.LocalAddr().(*net.UDPAddr)) {
+			t.Fatalf("accepted remote addr = %v, want %v", raddr, sock2.LocalAddr())
+		}
+
+		// Duplicate should still have received resent CCREP_ACCEPT.
+		if err := sock1.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Fatalf("sock1.SetReadDeadline failed: %v", err)
+		}
+		if _, _, err := sock1.ReadFromUDP(buf); err != nil {
+			t.Fatalf("sock1 duplicate accept read failed: %v", err)
+		}
+	})
+
+	t.Run("duplicates_do_not_starve_loopback", func(t *testing.T) {
+		localClient, err := Connect(LocalAddress)
+		if err != nil {
+			t.Fatalf("Connect(LOCAL) failed: %v", err)
+		}
+		defer localClient.Close()
+
+		// Fill listenChan completely with duplicate requests.
+		for range cap(listenChan) {
+			enqueue(sock1)
+		}
+
+		localServer := CheckNewConnections()
+		if localServer == nil {
+			t.Fatal("CheckNewConnections returned nil; loopback connection was starved by duplicate UDP requests")
+		}
+		defer localServer.Close()
+
+		if localServer.Address() != LocalAddress {
+			t.Fatalf("accepted address = %q, want %q", localServer.Address(), LocalAddress)
+		}
+	})
+
+	t.Run("stale_duplicate_returns_nil_before_next_request", func(t *testing.T) {
+		conn1.connectTime = time.Now().Add(-3 * time.Second)
+		enqueue(sock1) // stale duplicate -> closes conn1 and yields to server
+		enqueue(sock2) // queued behind stale duplicate
+
+		if got := CheckNewConnections(); got != nil {
+			got.Close()
+			t.Fatalf("CheckNewConnections returned %v after closing stale connection, want nil", got)
+		}
+
+		conn2 := CheckNewConnections()
+		if conn2 == nil {
+			t.Fatal("subsequent CheckNewConnections returned nil, want queued sock2 connection")
+		}
+		defer conn2.Close()
+
+		if raddr := conn2.con.RemoteAddr().(*net.UDPAddr); !sameUDPAddr(raddr, sock2.LocalAddr().(*net.UDPAddr)) {
+			t.Fatalf("accepted remote addr = %v, want %v", raddr, sock2.LocalAddr())
+		}
+	})
+}
