@@ -220,8 +220,11 @@ func (c *Cvars) seta(cs *cmd.Commands) func(a cbuf.Arguments) error {
 				return nil
 			}
 			if cv, ok := (*c)[name]; ok {
+				if !cv.rom {
+					cv.seta = true
+					cv.archive = true
+				}
 				cv.SetByString(value)
-				cv.seta = true
 			} else {
 				cv := New(name, value, NONE)
 				(*c)[name] = cv

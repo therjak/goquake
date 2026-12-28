@@ -2,7 +2,12 @@
 
 package cvar
 
-import "testing"
+import (
+	"testing"
+
+	"goquake/cbuf"
+	"goquake/cmd"
+)
 
 func TestCvarBool(t *testing.T) {
 	tests := []struct {
@@ -64,5 +69,62 @@ func TestCvarNonFiniteValues(t *testing.T) {
 		if cv.Bool() {
 			t.Errorf("SetByString(%q): Bool() = true, want false", s)
 		}
+	}
+}
+
+func TestSetaArchivesExistingCvar(t *testing.T) {
+	cvs := make(Cvars)
+	cs := cmd.New()
+	if err := cvs.Commands(cs); err != nil {
+		t.Fatalf("Commands() err = %v", err)
+	}
+	var cb cbuf.CommandBuffer
+	cb.SetCommandExecutors([]cbuf.Efunc{
+		cs.Execute(),
+		cvs.Execute(),
+	})
+
+	existing := New("fov", "90", NONE)
+	var cbSawArchive bool
+	existing.SetCallback(func(cv *Cvar) {
+		cbSawArchive = cv.Archive() && cv.SetA()
+	})
+	if err := cvs.Add(existing); err != nil {
+		t.Fatalf("Add(fov) err = %v", err)
+	}
+
+	romVar := New("registered", "1", ROM)
+	if err := cvs.Add(romVar); err != nil {
+		t.Fatalf("Add(registered) err = %v", err)
+	}
+
+	cb.AddText("seta fov 105\n")
+	cb.AddText("seta registered 0\n")
+	cb.AddText("seta custom_var hello\n")
+	if err := cb.Execute(); err != nil {
+		t.Fatalf("cb.Execute() err = %v", err)
+	}
+
+	if existing.String() != "105" {
+		t.Errorf("fov = %q, want %q", existing.String(), "105")
+	}
+	if !existing.Archive() || !existing.SetA() {
+		t.Errorf("fov Archive=%v SetA=%v, want true/true", existing.Archive(), existing.SetA())
+	}
+	if !cbSawArchive {
+		t.Errorf("fov callback did not see Archive() && SetA() == true")
+	}
+
+	if romVar.String() != "1" || romVar.Archive() || romVar.SetA() {
+		t.Errorf("ROM cvar modified by seta: val=%q Archive=%v SetA=%v", romVar.String(), romVar.Archive(), romVar.SetA())
+	}
+
+	custom, ok := cvs["custom_var"]
+	if !ok {
+		t.Fatal("custom_var not created by seta")
+	}
+	if custom.String() != "hello" || !custom.Archive() || !custom.SetA() || !custom.UserDefined() {
+		t.Errorf("custom_var = (%q, Archive=%v, SetA=%v, User=%v), want (hello, true, true, true)",
+			custom.String(), custom.Archive(), custom.SetA(), custom.UserDefined())
 	}
 }
