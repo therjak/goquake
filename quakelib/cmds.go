@@ -58,7 +58,7 @@ func forwardServerCvarCommands(_ *cbuf.CommandBuffer, a cbuf.Arguments) (bool, e
 				return !inClient, nil
 			}
 		}
-	case "resetall", "resetcfg":
+	case "resetall", "resetcfg", "cvarlist":
 		svTODO.EnqueueCommand(a.Full())
 		return false, nil
 	default:
