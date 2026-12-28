@@ -1273,7 +1273,7 @@ func listenToNewClients(conn *net.UDPConn, listenChan chan<- listenRequest, stop
 			log.Printf("ReadFromUDP error: %v", err)
 			return
 		}
-		if n < 8 {
+		if n < 5 {
 			continue
 		}
 		reader := bytes.NewBuffer(buf[:n])

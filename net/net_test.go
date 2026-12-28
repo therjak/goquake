@@ -2122,3 +2122,59 @@ func TestUDPWriteReliableRejectsOversized(t *testing.T) {
 		t.Fatalf("got %x, want %x", buf[:n], want)
 	}
 }
+
+func TestListenToNewClientsShortControlPackets(t *testing.T) {
+	con, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("ListenUDP failed: %v", err)
+	}
+	defer con.Close()
+
+	reqCh := make(chan listenRequest, 4)
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		listenToNewClients(con, reqCh, stop)
+	}()
+	defer func() {
+		close(stop)
+		con.Close()
+		<-done
+	}()
+
+	sender, err := net.DialUDP("udp4", nil, con.LocalAddr().(*net.UDPAddr))
+	if err != nil {
+		t.Fatalf("DialUDP failed: %v", err)
+	}
+	defer sender.Close()
+
+	// Too short (< 5 bytes): ignored.
+	if _, err := sender.Write([]byte{0x80, 0x00, 0x00, 0x04}); err != nil {
+		t.Fatalf("write <5 packet failed: %v", err)
+	}
+	// 5-byte CCREQ_CONNECT with truncated payload: ignored without panicking.
+	if _, err := sender.Write([]byte{0x80, 0x00, 0x00, 0x05, CCREQ_CONNECT}); err != nil {
+		t.Fatalf("write 5-byte connect packet failed: %v", err)
+	}
+	// 6-byte CCREQ_PLAYER_INFO (playerNum=0) and CCREQ_RULE_INFO (""): valid length (>= 5), handled cleanly.
+	if _, err := sender.Write([]byte{0x80, 0x00, 0x00, 0x06, CCREQ_PLAYER_INFO, 0x00}); err != nil {
+		t.Fatalf("write CCREQ_PLAYER_INFO failed: %v", err)
+	}
+	if _, err := sender.Write([]byte{0x80, 0x00, 0x00, 0x06, CCREQ_RULE_INFO, 0x00}); err != nil {
+		t.Fatalf("write CCREQ_RULE_INFO failed: %v", err)
+	}
+	// Valid CCREQ_CONNECT afterwards must still be queued.
+	if _, err := sender.Write([]byte(connectRequest)); err != nil {
+		t.Fatalf("write connectRequest failed: %v", err)
+	}
+
+	select {
+	case req := <-reqCh:
+		if !sameUDPAddr(req.addr, sender.LocalAddr().(*net.UDPAddr)) {
+			t.Fatalf("got addr %v, want %v", req.addr, sender.LocalAddr())
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for valid CCREQ_CONNECT after short control packets")
+	}
+}
