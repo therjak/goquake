@@ -452,18 +452,24 @@ func (c *Cvars) cycle() func(a cbuf.Arguments) error {
 			conlog.Printf("Cvar_Set: variable %v not found\n", args[0].String())
 			return nil
 		}
-		// TODO: make entries in args[1:] unique
+		vals := make([]string, 0, len(args)-1)
+		seen := make(map[string]struct{}, len(args)-1)
+		for _, arg := range args[1:] {
+			v := arg.String()
+			if _, dup := seen[v]; !dup {
+				seen[v] = struct{}{}
+				vals = append(vals, v)
+			}
+		}
 		oldValue := cv.String()
-		i := 0
-		for i < len(args)-1 {
-			i++
-			if oldValue == args[i].String() {
+		next := 0
+		for i, v := range vals {
+			if oldValue == v {
+				next = (i + 1) % len(vals)
 				break
 			}
 		}
-		i %= len(args) - 1
-		i++
-		cv.SetByString(args[i].String())
+		cv.SetByString(vals[next])
 		return nil
 	}
 }
