@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1158,10 +1159,12 @@ func TestHandShakeFallbackIPv4AndIPv6(t *testing.T) {
 			}, nil
 		}
 
-		_, raddr, err := handShake("mockhost", port)
+		conn, err := handShake("mockhost", port)
 		if err != nil {
 			t.Fatalf("handShake failed: %v", err)
 		}
+		defer conn.Close()
+		raddr := conn.RemoteAddr().(*net.UDPAddr)
 		if raddr.IP.To4() == nil || raddr.Port != port+1 {
 			t.Fatalf("unexpected raddr: %v, want 127.0.0.1:%d", raddr, port+1)
 		}
@@ -1180,10 +1183,12 @@ func TestHandShakeFallbackIPv4AndIPv6(t *testing.T) {
 			}, nil
 		}
 
-		_, raddr, err := handShake("mockhost", port)
+		conn, err := handShake("mockhost", port)
 		if err != nil {
 			t.Fatalf("handShake failed: %v", err)
 		}
+		defer conn.Close()
+		raddr := conn.RemoteAddr().(*net.UDPAddr)
 		if raddr.IP.To4() != nil || !raddr.IP.Equal(net.ParseIP("::1")) || raddr.Port != port+2 {
 			t.Fatalf("unexpected raddr: %v, want [::1]:%d", raddr, port+2)
 		}
@@ -1196,10 +1201,23 @@ func TestHandShakeFallbackIPv4AndIPv6(t *testing.T) {
 		})
 		defer srv.Close()
 
-		_, _, err := handShake("127.0.0.1", port)
+		_, err := handShake("127.0.0.1", port)
 		var rej *rejectError
 		if !errors.As(err, &rej) || rej.reason != "no" {
 			t.Fatalf("handShake err = %v, want rejectError(\"no\")", err)
+		}
+	})
+
+	t.Run("invalid_accept_port_returns_error", func(t *testing.T) {
+		srv, port := startMockHandshakeServer(t, "udp4", "127.0.0.1:0", func(int) []byte {
+			return makeAcceptReply(0)
+		})
+		defer srv.Close()
+
+		conn, err := handShake("127.0.0.1", port)
+		if err == nil {
+			conn.Close()
+			t.Fatal("handShake accepted invalid port 0, want error")
 		}
 	})
 
@@ -1209,7 +1227,7 @@ func TestHandShakeFallbackIPv4AndIPv6(t *testing.T) {
 		})
 		defer srv.Close()
 
-		_, _, err := handShake("127.0.0.1", port)
+		_, err := handShake("127.0.0.1", port)
 		if err == nil || !strings.Contains(err.Error(), "timeout") {
 			t.Fatalf("handShake err = %v, want timeout error", err)
 		}
@@ -1233,7 +1251,7 @@ func TestRejectPackets(t *testing.T) {
 			})
 			defer srv.Close()
 
-			_, _, err := handShake("127.0.0.1", port)
+			_, err := handShake("127.0.0.1", port)
 			var rej *rejectError
 			if !errors.As(err, &rej) {
 				t.Fatalf("handShake err = %v, want *rejectError", err)
@@ -1332,4 +1350,135 @@ func TestUDPReadReliableMaxMsgLen(t *testing.T) {
 			t.Fatal("expected out channel to be closed without delivering oversized message")
 		}
 	})
+}
+
+func TestUDPPeerConnIgnoresUnrelatedSender(t *testing.T) {
+	peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("ListenUDP(peer) failed: %v", err)
+	}
+	defer peer.Close()
+
+	stranger, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("ListenUDP(stranger) failed: %v", err)
+	}
+	defer stranger.Close()
+
+	sock, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("ListenUDP(sock) failed: %v", err)
+	}
+	raddr := peer.LocalAddr().(*net.UDPAddr)
+	ap, ok := udpAddrToAddrPort(raddr)
+	if !ok {
+		t.Fatal("udpAddrToAddrPort failed")
+	}
+	pc := &udpPeerConn{conn: sock, raddr: raddr, raddrPort: ap}
+	defer pc.Close()
+
+	localAddr := pc.LocalAddr().(*net.UDPAddr)
+	if _, err := stranger.WriteToUDP([]byte("spoofed"), localAddr); err != nil {
+		t.Fatalf("stranger write failed: %v", err)
+	}
+	if _, err := peer.WriteToUDP([]byte("legit"), localAddr); err != nil {
+		t.Fatalf("peer write failed: %v", err)
+	}
+
+	if err := pc.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatalf("SetReadDeadline failed: %v", err)
+	}
+	buf := make([]byte, 32)
+	n, err := pc.Read(buf)
+	if err != nil {
+		t.Fatalf("pc.Read failed: %v", err)
+	}
+	if string(buf[:n]) != "legit" {
+		t.Fatalf("pc.Read = %q, want %q", buf[:n], "legit")
+	}
+}
+
+func TestUDPEndToEndListenConnectExchange(t *testing.T) {
+	Shutdown()
+	defer Shutdown()
+
+	origPort := Port()
+	SetPort(0)
+	defer SetPort(origPort)
+
+	Listen(4)
+	if !Listening() {
+		t.Fatal("Listening() = false after Listen(4)")
+	}
+
+	netMu.RLock()
+	listenPort := listenConn.LocalAddr().(*net.UDPAddr).Port
+	netMu.RUnlock()
+
+	type acceptResult struct {
+		conn *Connection
+	}
+	accepted := make(chan acceptResult, 1)
+	go func() {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if c := CheckNewConnections(); c != nil {
+				// Immediately send a reliable message on accept to verify the
+				// client socket never closed its local port (no ICMP Port Unreachable).
+				c.SendMessage([]byte("welcome"))
+				accepted <- acceptResult{conn: c}
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		accepted <- acceptResult{}
+	}()
+
+	clientConn, err := Connect(net.JoinHostPort("127.0.0.1", strconv.Itoa(listenPort)))
+	if err != nil {
+		t.Fatalf("Connect failed: %v", err)
+	}
+	defer clientConn.Close()
+
+	res := <-accepted
+	if res.conn == nil {
+		t.Fatal("server did not accept UDP connection")
+	}
+	serverConn := res.conn
+	defer serverConn.Close()
+
+	readMsg := func(c *Connection, label string) []byte {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			data, err := c.GetMessage()
+			if err != nil {
+				t.Fatalf("%s GetMessage failed: %v", label, err)
+			}
+			if data != nil {
+				return data
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Fatalf("%s timed out waiting for message", label)
+		return nil
+	}
+
+	if got := readMsg(clientConn, "client reliable"); string(got) != "\x01welcome" {
+		t.Fatalf("client got %q, want %q", got, "\x01welcome")
+	}
+
+	if got := serverConn.SendUnreliableMessage([]byte("tick")); got != 1 {
+		t.Fatalf("server SendUnreliableMessage = %d, want 1", got)
+	}
+	if got := readMsg(clientConn, "client unreliable"); string(got) != "\x02tick" {
+		t.Fatalf("client got %q, want %q", got, "\x02tick")
+	}
+
+	if got := clientConn.SendMessage([]byte("ready")); got != 1 {
+		t.Fatalf("client SendMessage = %d, want 1", got)
+	}
+	if got := readMsg(serverConn, "server reliable"); string(got) != "\x01ready" {
+		t.Fatalf("server got %q, want %q", got, "\x01ready")
+	}
 }
