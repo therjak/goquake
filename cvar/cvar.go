@@ -370,45 +370,50 @@ func (c *Cvars) resetCfg() func(_ cbuf.Arguments) error {
 
 func (c *Cvars) list() func(a cbuf.Arguments) error {
 	return func(a cbuf.Arguments) error {
-		// TODO(therjak):
-		// this should probably print the syntax of cvarlist if len(args) > 2
 		args := a.Args()
 		switch len(args) {
-		default:
-			c.partialList(args[1])
 		case 0, 1:
 			c.fullList()
+		case 2:
+			c.partialList(args[1])
+		default:
+			conlog.Printf("cvarlist [prefix] : list cvars\n")
 		}
 		return nil
 	}
 }
 
-func (c *Cvars) fullList() {
-	for _, v := range *c {
-		conlog.Printf("%s%s %s \"%s\"\n",
-			func() string {
-				if v.Archive() {
-					return "*"
-				}
-				return " "
-			}(),
-			func() string {
-				if v.Notify() {
-					return "s"
-				}
-				return " "
-			}(),
-			v.Name(),
-			v.String())
+func printCvar(v *Cvar) {
+	archive := " "
+	if v.Archive() {
+		archive = "*"
 	}
-	conlog.Printf("%v cvars\n", len(*c))
+	notify := " "
+	if v.Notify() {
+		notify = "s"
+	}
+	conlog.Printf("%s%s %s \"%s\"\n", archive, notify, v.Name(), v.String())
+}
+
+func (c *Cvars) fullList() {
+	all := c.All()
+	for _, v := range all {
+		printCvar(v)
+	}
+	conlog.Printf("%v cvars\n", len(all))
 }
 
 func (c *Cvars) partialList(p cbuf.QArg) {
-	slog.Error("TODO")
-	// if beginning of name == p
-	// same as ListFull
-	// in length print add ("beginning with \"%s\"", p)
+	prefix := p.String()
+	lowerPrefix := strings.ToLower(prefix)
+	count := 0
+	for _, v := range c.All() {
+		if strings.HasPrefix(strings.ToLower(v.Name()), lowerPrefix) {
+			printCvar(v)
+			count++
+		}
+	}
+	conlog.Printf("%v cvars beginning with \"%s\"\n", count, prefix)
 }
 
 func (c *Cvars) cycle() func(a cbuf.Arguments) error {

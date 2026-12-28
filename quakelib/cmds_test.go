@@ -429,3 +429,30 @@ func TestNextDemoEmptyDemosResetsDemoNum(t *testing.T) {
 		t.Errorf("expected empty demo message in conlog, got:\n%s", string(buf.Dump()))
 	}
 }
+
+func TestCvarListForwardsToServer(t *testing.T) {
+	origServer := svTODO
+	svTODO = server.NewServer()
+	t.Cleanup(func() { svTODO = origServer })
+
+	buf := conlog.NewBuffer(32)
+	origLog := conlog.Default()
+	conlog.SetDefault(buf)
+	t.Cleanup(func() { conlog.SetDefault(origLog) })
+
+	cmdBuf.AddText("cvarlist sv_\n")
+	if err := cmdBuf.Execute(); err != nil {
+		t.Fatalf("cmdBuf.Execute() err = %v", err)
+	}
+	if err := svTODO.ServerFrame(); err != nil {
+		t.Fatalf("svTODO.ServerFrame() err = %v", err)
+	}
+
+	logged := string(buf.Dump())
+	if !strings.Contains(logged, ` s sv_gravity "800"`) {
+		t.Errorf("expected server cvar sv_gravity in cvarlist output, got:\n%s", logged)
+	}
+	if !strings.Contains(logged, `*  sv_tickrate "72"`) {
+		t.Errorf("expected server cvar sv_tickrate in cvarlist output, got:\n%s", logged)
+	}
+}

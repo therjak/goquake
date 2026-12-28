@@ -8,6 +8,7 @@ import (
 
 	"goquake/cbuf"
 	"goquake/cmd"
+	"goquake/conlog"
 )
 
 func TestCvarBool(t *testing.T) {
@@ -230,5 +231,69 @@ func TestWriteArchivedSanitizesValues(t *testing.T) {
 	want := "_cl_name \"badnamequit\"\nseta custom \"abc\"\n"
 	if got := buf.String(); got != want {
 		t.Errorf("WriteArchived() =\n%q\nwant:\n%q", got, want)
+	}
+}
+
+func TestCvarList(t *testing.T) {
+	cvs := make(Cvars)
+	cs := cmd.New()
+	if err := cvs.Commands(cs); err != nil {
+		t.Fatalf("Commands() err = %v", err)
+	}
+	var cb cbuf.CommandBuffer
+	cb.SetCommandExecutors([]cbuf.Efunc{
+		cs.Execute(),
+		cvs.Execute(),
+	})
+
+	for _, cv := range []*Cvar{
+		New("sv_gravity", "800", NOTIFY),
+		New("cl_bob", "0.02", NONE),
+		New("sv_altnoclip", "1", ARCHIVE),
+		New("gamma", "1", ARCHIVE|NOTIFY),
+	} {
+		if err := cvs.Add(cv); err != nil {
+			t.Fatalf("Add(%s) err = %v", cv.Name(), err)
+		}
+	}
+
+	run := func(command string) string {
+		t.Helper()
+		buf := conlog.NewBuffer(32)
+		origLog := conlog.Default()
+		conlog.SetDefault(buf)
+		t.Cleanup(func() { conlog.SetDefault(origLog) })
+
+		cb.AddText(command + "\n")
+		if err := cb.Execute(); err != nil {
+			t.Fatalf("cb.Execute(%q) err = %v", command, err)
+		}
+		return string(buf.Dump())
+	}
+
+	wantFull := "   cl_bob \"0.02\"\n" +
+		"*s gamma \"1\"\n" +
+		"*  sv_altnoclip \"1\"\n" +
+		" s sv_gravity \"800\"\n" +
+		"4 cvars\n"
+	if got := run("cvarlist"); got != wantFull {
+		t.Errorf("cvarlist =\n%q\nwant:\n%q", got, wantFull)
+	}
+
+	wantPartial := "*  sv_altnoclip \"1\"\n" +
+		" s sv_gravity \"800\"\n" +
+		"2 cvars beginning with \"SV_\"\n"
+	if got := run("cvarlist SV_"); got != wantPartial {
+		t.Errorf("cvarlist SV_ =\n%q\nwant:\n%q", got, wantPartial)
+	}
+
+	wantNone := "0 cvars beginning with \"zzz\"\n"
+	if got := run("cvarlist zzz"); got != wantNone {
+		t.Errorf("cvarlist zzz =\n%q\nwant:\n%q", got, wantNone)
+	}
+
+	wantUsage := "cvarlist [prefix] : list cvars\n"
+	if got := run("cvarlist a b"); got != wantUsage {
+		t.Errorf("cvarlist a b =\n%q\nwant:\n%q", got, wantUsage)
 	}
 }
