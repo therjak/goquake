@@ -106,6 +106,8 @@ type Frame struct {
 	Texture  *texture.Texture
 }
 
+const maxSpriteDimension = 4096
+
 func load(name string, buf io.Reader) (*Model, error) {
 	mod := &Model{
 		name: name,
@@ -120,6 +122,14 @@ func load(name string, buf io.Reader) (*Model, error) {
 	}
 	if h.FrameCount < 1 {
 		return nil, fmt.Errorf("Mod_LoadSpriteModel: Invalid # of frames: %v", h.FrameCount)
+	}
+	if h.MaxWidth <= 0 || h.MaxHeight <= 0 || h.MaxWidth > maxSpriteDimension || h.MaxHeight > maxSpriteDimension {
+		return nil, fmt.Errorf("%s has invalid max dimensions (%dx%d)", name, h.MaxWidth, h.MaxHeight)
+	}
+	switch SpriteType(h.Typ) {
+	case SPR_VP_PARALLEL_UPRIGHT, SPR_FACING_UPRIGHT, SPR_VP_PARALLEL, SPR_ORIENTED, SPR_VP_PARALLEL_ORIENTED:
+	default:
+		return nil, fmt.Errorf("%s has invalid sprite type (%d)", name, h.Typ)
 	}
 	mod.mins = vec.Vec3{
 		float32(-h.MaxWidth / 2),
@@ -193,13 +203,16 @@ func readFrame(buf io.Reader, modName string, index int) (*Frame, error) {
 	if err != nil {
 		return nil, err
 	}
+	if f.Width <= 0 || f.Height <= 0 || f.Width > maxSpriteDimension || f.Height > maxSpriteDimension {
+		return nil, fmt.Errorf("readFrame: invalid frame dimensions %dx%d for %s", f.Width, f.Height, modName)
+	}
 	out := &Frame{
 		Up:    float32(f.Origin[1]),
 		Down:  float32(f.Origin[1] - f.Height),
 		Left:  float32(f.Origin[0]),
 		Right: float32(f.Origin[0] + f.Width),
 	}
-	size := f.Width * f.Height
+	size := int64(f.Width) * int64(f.Height)
 	data := make([]byte, size)
 	if _, err := io.ReadFull(buf, data); err != nil {
 		return nil, err
