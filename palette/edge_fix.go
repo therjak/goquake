@@ -39,3 +39,41 @@ func AlphaEdgeFix(w, h int32, d []byte) {
 		}
 	}
 }
+
+// AlphaEdgeFixClamp fills transparent pixels with the average RGB of adjacent
+// opaque neighbors without wrapping across opposite texture borders.
+func AlphaEdgeFixClamp(w, h int32, d []byte) {
+	for y := range h {
+		y0 := max(y-1, 0)
+		y1 := min(y+1, h-1)
+		for x := range w {
+			pixel := (x + y*w) * 4
+			if d[pixel+3] != 0 {
+				continue
+			}
+			x0 := max(x-1, 0)
+			x1 := min(x+1, w-1)
+			var r, g, b, count int32
+			for ny := y0; ny <= y1; ny++ {
+				row := ny * w
+				for nx := x0; nx <= x1; nx++ {
+					if nx == x && ny == y {
+						continue
+					}
+					rp := (nx + row) * 4
+					if d[rp+3] != 0 {
+						r += int32(d[rp])
+						g += int32(d[rp+1])
+						b += int32(d[rp+2])
+						count++
+					}
+				}
+			}
+			if count != 0 {
+				d[pixel] = byte(r / count)
+				d[pixel+1] = byte(g / count)
+				d[pixel+2] = byte(b / count)
+			}
+		}
+	}
+}
