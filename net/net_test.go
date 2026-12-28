@@ -2042,3 +2042,54 @@ func TestCheckNewConnectionsDoesNotStarveOnDuplicateRequests(t *testing.T) {
 		}
 	})
 }
+
+func TestListenClearsStateOnFatalReadError(t *testing.T) {
+	StopListen()
+	defer StopListen()
+
+	origPort := Port()
+	SetPort(0)
+	defer SetPort(origPort)
+
+	Listen(4)
+	if !Listening() {
+		t.Fatal("Listening() = false after Listen(4)")
+	}
+
+	netMu.RLock()
+	con := listenConn
+	done := listenDone
+	netMu.RUnlock()
+
+	// Queue a pending request before the socket fails to verify it is drained.
+	listenChan <- listenRequest{
+		addr: &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 12345},
+		conn: con,
+	}
+
+	// Simulate an unexpected socket failure without calling StopListen.
+	con.Close()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("listenToNewClients did not exit after socket close")
+	}
+
+	if Listening() {
+		t.Fatal("Listening() = true after listener goroutine exited on error")
+	}
+
+	select {
+	case req := <-listenChan:
+		t.Fatalf("expected listenChan to be drained after fatal read error, got request from %v", req.addr)
+	default:
+	}
+
+	// StopListen and a subsequent Listen must still work cleanly.
+	StopListen()
+	Listen(4)
+	if !Listening() {
+		t.Fatal("Listening() = false after restarting Listen(4)")
+	}
+}
