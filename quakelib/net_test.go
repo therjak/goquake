@@ -9,6 +9,7 @@ import (
 
 	"goquake/cvars"
 	"goquake/net"
+	"goquake/server"
 )
 
 func TestNetMessageTimeoutCvarCallback(t *testing.T) {
@@ -33,6 +34,37 @@ func TestNetMessageTimeoutCvarCallback(t *testing.T) {
 		cvars.NetMessageTimeout.SetByString(tc.value)
 		if got := net.MessageTimeout(); got != tc.want {
 			t.Errorf("net_messagetimeout=%q: net.MessageTimeout() = %v, want %v", tc.value, got, tc.want)
+		}
+	}
+}
+
+func TestPortCmdBoundaries(t *testing.T) {
+	origServer := svTODO
+	svTODO = server.NewServer()
+	t.Cleanup(func() { svTODO = origServer })
+
+	origPort := net.Port()
+	t.Cleanup(func() { net.SetPort(origPort) })
+
+	cases := []struct {
+		arg      string
+		initial  int
+		wantPort int
+	}{
+		{arg: "0", initial: 26000, wantPort: 26000},
+		{arg: "1", initial: 26000, wantPort: 1},
+		{arg: "65535", initial: 26000, wantPort: 65535},
+		{arg: "65536", initial: 26000, wantPort: 26000},
+	}
+
+	for _, tc := range cases {
+		net.SetPort(tc.initial)
+		cmdBuf.AddText("port " + tc.arg + "\n")
+		if err := cmdBuf.Execute(); err != nil {
+			t.Fatalf("port %s: cmdBuf.Execute() err = %v", tc.arg, err)
+		}
+		if got := net.Port(); got != tc.wantPort {
+			t.Errorf("port %s: net.Port() = %d, want %d", tc.arg, got, tc.wantPort)
 		}
 	}
 }

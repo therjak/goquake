@@ -51,8 +51,8 @@ func portCmd(a cbuf.Arguments) error {
 		conlog.Printf("port is %d", net.Port())
 	case 1:
 		arg := args[0].Int()
-		if arg < 1 || 65534 < arg {
-			conlog.Printf("Bad value, must be between 1 and 65534")
+		if arg < 1 || 65535 < arg {
+			conlog.Printf("Bad value, must be between 1 and 65535")
 			return nil
 		}
 		net.SetPort(arg)
