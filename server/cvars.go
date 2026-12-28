@@ -3,6 +3,8 @@
 package server
 
 import (
+	"strings"
+
 	"goquake/cvar"
 )
 
@@ -131,7 +133,7 @@ var serverCvarNames = func() map[string]struct{} {
 
 // IsServerCvar reports whether name is a built-in server cvar.
 func IsServerCvar(name string) bool {
-	_, ok := serverCvarNames[name]
+	_, ok := serverCvarNames[strings.ToLower(name)]
 	return ok
 }
 
