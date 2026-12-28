@@ -111,11 +111,16 @@ func (cv *Cvar) Value() float32 {
 }
 
 func (cv *Cvar) SetValue(value float32) {
-	if float32(int(value)) == value {
-		v := strconv.FormatInt(int64(value), 10)
+	f := float64(value)
+	if math.IsNaN(f) || math.IsInf(f, 0) || value == 0 {
+		cv.SetByString("0")
+		return
+	}
+	if math.Trunc(f) == f && f >= math.MinInt64 && f < float64(1<<63) {
+		v := strconv.FormatInt(int64(f), 10)
 		cv.SetByString(v)
 	} else {
-		v := strconv.FormatFloat(float64(value), 'f', -1, 32)
+		v := strconv.FormatFloat(f, 'f', -1, 32)
 		cv.SetByString(v)
 	}
 }
@@ -306,8 +311,15 @@ func (c *Cvars) toggle() func(a cbuf.Arguments) error {
 }
 
 func (c *Cvars) incr(n string, v float32) {
+	if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+		return
+	}
 	if cv, ok := c.Get(n); ok {
-		cv.SetValue(cv.Value() + v)
+		sum := cv.Value() + v
+		if math.IsNaN(float64(sum)) || math.IsInf(float64(sum), 0) {
+			return
+		}
+		cv.SetValue(sum)
 	} else {
 		slog.Debug("Incr: Cvar not found", slog.String("cvar", n))
 		conlog.Printf("Cvar_SetValue: variable %v not found\n", n)

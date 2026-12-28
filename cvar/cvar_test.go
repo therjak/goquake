@@ -4,6 +4,7 @@ package cvar
 
 import (
 	"bytes"
+	"math"
 	"testing"
 
 	"goquake/cbuf"
@@ -295,5 +296,86 @@ func TestCvarList(t *testing.T) {
 	wantUsage := "cvarlist [prefix] : list cvars\n"
 	if got := run("cvarlist a b"); got != wantUsage {
 		t.Errorf("cvarlist a b =\n%q\nwant:\n%q", got, wantUsage)
+	}
+}
+
+func TestCvarSetValue(t *testing.T) {
+	negZero := float32(math.Copysign(0, -1))
+	tests := []struct {
+		name    string
+		val     float32
+		wantStr string
+		wantVal float32
+	}{
+		{"zero", 0, "0", 0},
+		{"neg_zero", negZero, "0", 0},
+		{"int", 42, "42", 42},
+		{"neg_int", -7, "-7", -7},
+		{"frac", 0.5, "0.5", 0.5},
+		{"nan", float32(math.NaN()), "0", 0},
+		{"pos_inf", float32(math.Inf(1)), "0", 0},
+		{"neg_inf", float32(math.Inf(-1)), "0", 0},
+		{"large_float", 1e20, "100000000000000000000", 1e20},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cv := New("test", "99", NONE)
+			cv.SetValue(tc.val)
+			if got := cv.String(); got != tc.wantStr {
+				t.Errorf("SetValue(%v): String() = %q, want %q", tc.val, got, tc.wantStr)
+			}
+			if got := cv.Value(); got != tc.wantVal {
+				t.Errorf("SetValue(%v): Value() = %v, want %v", tc.val, got, tc.wantVal)
+			}
+		})
+	}
+}
+
+func TestCvarInc(t *testing.T) {
+	cvs := make(Cvars)
+	cs := cmd.New()
+	if err := cvs.Commands(cs); err != nil {
+		t.Fatalf("Commands() err = %v", err)
+	}
+	var cb cbuf.CommandBuffer
+	cb.SetCommandExecutors([]cbuf.Efunc{
+		cs.Execute(),
+		cvs.Execute(),
+	})
+
+	fov := New("fov", "90", NONE)
+	if err := cvs.Add(fov); err != nil {
+		t.Fatalf("Add(fov) err = %v", err)
+	}
+
+	cb.AddText("inc fov\n")
+	cb.AddText("inc fov -1.5\n")
+	cb.AddText("inc fov nan\n")
+	cb.AddText("inc fov inf\n")
+	cb.AddText("inc fov -inf\n")
+	cb.AddText("inc fov 1e100\n")
+	if err := cb.Execute(); err != nil {
+		t.Fatalf("cb.Execute() err = %v", err)
+	}
+
+	if got := fov.String(); got != "89.5" {
+		t.Errorf("fov.String() = %q, want %q", got, "89.5")
+	}
+	if got := fov.Value(); got != 89.5 {
+		t.Errorf("fov.Value() = %v, want 89.5", got)
+	}
+
+	// Overflowing sum should leave the cvar unchanged.
+	big := New("big", "3e38", NONE)
+	if err := cvs.Add(big); err != nil {
+		t.Fatalf("Add(big) err = %v", err)
+	}
+	cb.AddText("inc big 3e38\n")
+	if err := cb.Execute(); err != nil {
+		t.Fatalf("cb.Execute() err = %v", err)
+	}
+	if got := big.String(); got != "3e38" {
+		t.Errorf("big.String() after overflow = %q, want %q", got, "3e38")
 	}
 }
