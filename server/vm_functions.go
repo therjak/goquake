@@ -1067,7 +1067,7 @@ func svLoadModel(name string) (model.Model, error) {
 	if ok {
 		return m, nil
 	}
-	mods, err := model.Load(name)
+	mods, err := model.LoadWithOptions(name, model.LoadOptions{SkipRenderData: true})
 	if err != nil {
 		return nil, err
 	}

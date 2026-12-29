@@ -43,7 +43,7 @@ func Load(name string) ([]*Model, error) {
 	return load(name, f)
 }
 
-func loadM(name string, file filesystem.File) ([]qm.Model, error) {
+func loadM(name string, file filesystem.File, _ qm.LoadOptions) ([]qm.Model, error) {
 	mods, err := load(name, file)
 	if err != nil {
 		return nil, err

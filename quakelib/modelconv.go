@@ -26,6 +26,7 @@ func init() {
 
 func ModClearAllGo() {
 	clear(models)
+	clearAliasBuffers()
 }
 
 func loadModel(name string) (model.Model, error) {
@@ -109,7 +110,7 @@ func loadTextures(m model.Model) {
 				textureManager.loadIndexed(st, st.Data)
 			}
 		}
-		mt.UploadBuffer()
+		uploadAliasBuffers(mt)
 	case *bsp.Model:
 		for i, t := range mt.Textures {
 			if t == nil {

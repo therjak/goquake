@@ -191,13 +191,16 @@ func TestSetupAliasFrameResetsOutOfBoundsPoses(t *testing.T) {
 
 func TestDrawAliasFrameOutOfBoundsPosesNoPanic(t *testing.T) {
 	m := &mdl.Model{
-		VerticeCount:             3,
-		VertexArrayBuffer:        &glh.Buffer{},
-		VertexElementArrayBuffer: &glh.Buffer{},
+		VerticeCount: 3,
 		Frames: []mdl.Frame{
 			{FirstPose: 0, NumPoses: 2, Interval: 0.1},
 		},
 	}
+	aliasModelBuffers[m] = aliasBuffers{
+		vbo: &glh.Buffer{},
+		ebo: &glh.Buffer{},
+	}
+	defer delete(aliasModelBuffers, m)
 	e := &Entity{}
 
 	for _, ld := range []*lerpData{
