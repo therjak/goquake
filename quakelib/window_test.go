@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+package quakelib
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"goquake/cvar"
+	"goquake/cvars"
+	"goquake/filesystem"
+)
+
+func TestApplyEarlyCvars(t *testing.T) {
+	w := cvar.New("vid_width", "800", cvar.ARCHIVE)
+	h := cvar.New("vid_height", "600", cvar.ARCHIVE)
+	fs := cvar.New("vid_fullscreen", "0", cvar.ARCHIVE)
+	vsync := cvar.New("vid_vsync", "0", cvar.ARCHIVE)
+	fsaa := cvar.New("vid_fsaa", "0", cvar.ARCHIVE)
+	other := cvar.New("sensitivity", "3", cvar.ARCHIVE)
+
+	allowed := map[string]*cvar.Cvar{
+		"vid_width":      w,
+		"vid_height":     h,
+		"vid_fullscreen": fs,
+		"vid_vsync":      vsync,
+		"vid_fsaa":       fsaa,
+	}
+
+	script := `
+unbindall
+bind "SPACE" "+jump"
+sensitivity "10"
+// vid_width "640"
+vid_width "1920"
+vid_height "1080"; wait; set vid_fullscreen "1"
+seta vid_vsync "1"
+VID_FSAA 4
+vid_restart
+`
+
+	applyEarlyCvars(script, allowed)
+
+	if got := w.String(); got != "1920" {
+		t.Errorf("vid_width = %q, want %q", got, "1920")
+	}
+	if got := h.String(); got != "1080" {
+		t.Errorf("vid_height = %q, want %q", got, "1080")
+	}
+	if got := fs.String(); got != "1" {
+		t.Errorf("vid_fullscreen = %q, want %q", got, "1")
+	}
+	if got := vsync.String(); got != "1" {
+		t.Errorf("vid_vsync = %q, want %q", got, "1")
+	}
+	if got := fsaa.String(); got != "4" {
+		t.Errorf("vid_fsaa = %q, want %q", got, "4")
+	}
+	if got := other.String(); got != "3" {
+		t.Errorf("sensitivity = %q, want %q (unlisted cvar should not be modified)", got, "3")
+	}
+}
+
+func TestReadEarlyVideoCvarsPrecedence(t *testing.T) {
+	baseDir := t.TempDir()
+	id1Dir := filepath.Join(baseDir, "id1")
+	if err := os.MkdirAll(id1Dir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(id1Dir, "config.cfg"), []byte(
+		"vid_width \"1280\"\nvid_height \"720\"\nvid_fullscreen \"1\"\nvid_vsync \"1\"\nvid_borderless \"1\"\nvid_desktopfullscreen \"1\"\nvid_fsaa \"4\"\n",
+	), 0o644); err != nil {
+		t.Fatalf("WriteFile config.cfg: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(id1Dir, "autoexec.cfg"), []byte(
+		"vid_width \"1600\"\nvid_height \"900\"\n",
+	), 0o644); err != nil {
+		t.Fatalf("WriteFile autoexec.cfg: %v", err)
+	}
+
+	prevBase := filesystem.BaseDir()
+	filesystem.UseBaseDir(baseDir)
+	t.Cleanup(func() {
+		if prevBase != "" {
+			filesystem.UseBaseDir(prevBase)
+		}
+	})
+
+	origVals := map[*cvar.Cvar]string{
+		cvars.VideoBorderLess:        cvars.VideoBorderLess.String(),
+		cvars.VideoDesktopFullscreen: cvars.VideoDesktopFullscreen.String(),
+		cvars.VideoFsaa:              cvars.VideoFsaa.String(),
+		cvars.VideoFullscreen:        cvars.VideoFullscreen.String(),
+		cvars.VideoHeight:            cvars.VideoHeight.String(),
+		cvars.VideoVerticalSync:      cvars.VideoVerticalSync.String(),
+		cvars.VideoWidth:             cvars.VideoWidth.String(),
+	}
+	t.Cleanup(func() {
+		for cv, v := range origVals {
+			cv.SetByString(v)
+		}
+	})
+
+	for cv := range origVals {
+		cv.Reset()
+	}
+
+	readEarlyVideoCvars()
+
+	if got := cvars.VideoWidth.String(); got != "1600" {
+		t.Errorf("vid_width = %q, want %q", got, "1600")
+	}
+	if got := cvars.VideoHeight.String(); got != "900" {
+		t.Errorf("vid_height = %q, want %q", got, "900")
+	}
+	if got := cvars.VideoFullscreen.String(); got != "1" {
+		t.Errorf("vid_fullscreen = %q, want %q", got, "1")
+	}
+	if got := cvars.VideoVerticalSync.String(); got != "1" {
+		t.Errorf("vid_vsync = %q, want %q", got, "1")
+	}
+	if got := cvars.VideoBorderLess.String(); got != "1" {
+		t.Errorf("vid_borderless = %q, want %q", got, "1")
+	}
+	if got := cvars.VideoDesktopFullscreen.String(); got != "1" {
+		t.Errorf("vid_desktopfullscreen = %q, want %q", got, "1")
+	}
+	if got := cvars.VideoFsaa.String(); got != "4" {
+		t.Errorf("vid_fsaa = %q, want %q", got, "4")
+	}
+}

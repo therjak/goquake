@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"goquake/cbuf"
@@ -12,6 +13,7 @@ import (
 	"goquake/conlog"
 	"goquake/cvar"
 	"goquake/cvars"
+	"goquake/filesystem"
 	"goquake/keys"
 	"goquake/menu"
 	"goquake/window"
@@ -407,6 +409,63 @@ func choosePrevMode() {
 	})
 }
 
+func earlyVideoCvars() map[string]*cvar.Cvar {
+	list := []*cvar.Cvar{
+		cvars.VideoBorderLess,
+		cvars.VideoDesktopFullscreen,
+		cvars.VideoFsaa,
+		cvars.VideoFullscreen,
+		cvars.VideoHeight,
+		cvars.VideoVerticalSync,
+		cvars.VideoWidth,
+	}
+	m := make(map[string]*cvar.Cvar, len(list))
+	for _, cv := range list {
+		m[strings.ToLower(cv.Name())] = cv
+	}
+	return m
+}
+
+func applyEarlyCvars(script string, allowed map[string]*cvar.Cvar) {
+	var cb cbuf.CommandBuffer
+	cb.SetCommandExecutors([]cbuf.Efunc{
+		func(_ *cbuf.CommandBuffer, a cbuf.Arguments) (bool, error) {
+			args := a.Args()
+			if len(args) < 2 {
+				return true, nil
+			}
+			name := strings.ToLower(args[0].String())
+			valIdx := 1
+			if name == "set" || name == "seta" {
+				if len(args) < 3 {
+					return true, nil
+				}
+				name = strings.ToLower(args[1].String())
+				valIdx = 2
+			}
+			if cv, ok := allowed[name]; ok {
+				cv.SetByString(args[valIdx].String())
+			}
+			return true, nil
+		},
+	})
+	cb.AddText(script)
+	for len(cb.Buf()) > 0 {
+		_ = cb.Execute()
+	}
+}
+
+func readEarlyVideoCvars() {
+	allowed := earlyVideoCvars()
+	for _, name := range []string{"default.cfg", "config.cfg", "autoexec.cfg"} {
+		b, err := filesystem.ReadFile(name)
+		if err != nil {
+			continue
+		}
+		applyEarlyCvars(string(b), allowed)
+	}
+}
+
 func videoInit() error {
 	err := sdl.InitSubSystem(sdl.INIT_VIDEO)
 	if err != nil {
@@ -417,9 +476,7 @@ func videoInit() error {
 		return fmt.Errorf("Could not get desktop display mode")
 	}
 
-	// TODO(therjak): It would be good to have read the configs already
-	// quakespams reads at least config.cfg here for its cvars. But cvars
-	// exist in autoexec.cfg and default.cfg as well.
+	readEarlyVideoCvars()
 
 	updateAvailableDisplayModes()
 	width := int32(cvars.VideoWidth.Value())
