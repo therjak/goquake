@@ -23,11 +23,21 @@ import (
 	"github.com/veandco/go-sdl2/sdl"
 )
 
+type videoState struct {
+	width             int32
+	height            int32
+	fullscreen        bool
+	vsync             bool
+	borderless        bool
+	desktopFullscreen bool
+}
+
 var (
 	videoChanged     = false
 	glSwapControl    = false
 	videoInitialized = false
 	videoLocked      = false
+	activeVideoState videoState
 )
 
 func videoSetMode(width, height int32, fullscreen bool) error {
@@ -37,13 +47,16 @@ func videoSetMode(width, height int32, fullscreen bool) error {
 		screen.disabled = temp
 	}()
 
+	borderless := cvars.VideoBorderLess.Bool()
+	desktopFullscreen := cvars.VideoDesktopFullscreen.Bool()
+
 	if err := window.SetMode(window.Mode{
 		Width:             width,
 		Height:            height,
 		Fullscreen:        fullscreen,
 		FSAA:              int(cvars.VideoFsaa.Value()),
-		Borderless:        cvars.VideoBorderLess.Value() != 0,
-		DesktopFullscreen: cvars.VideoDesktopFullscreen.Value() != 0,
+		Borderless:        borderless,
+		DesktopFullscreen: desktopFullscreen,
 	}); err != nil {
 		return err
 	}
@@ -72,6 +85,19 @@ func videoSetMode(width, height int32, fullscreen bool) error {
 		}
 		return MS_WINDOWED
 	}()
+
+	stateW, stateH := width, height
+	if !window.DesktopFullscreen() {
+		stateW, stateH = int32(w), int32(h)
+	}
+	activeVideoState = videoState{
+		width:             stateW,
+		height:            stateH,
+		fullscreen:        window.Fullscreen(),
+		vsync:             window.VSync(),
+		borderless:        borderless,
+		desktopFullscreen: desktopFullscreen,
+	}
 
 	Key_ClearStates()
 
@@ -242,9 +268,20 @@ func syncVideoCvars() {
 		}
 		cvars.VideoFullscreen.SetByString(b2s(window.Fullscreen()))
 		cvars.VideoVerticalSync.SetByString(b2s(window.VSync()))
+		cvars.VideoBorderLess.SetByString(b2s(activeVideoState.borderless))
+		cvars.VideoDesktopFullscreen.SetByString(b2s(activeVideoState.desktopFullscreen))
 	}
 
 	videoChanged = false
+}
+
+func applyVideoStateToCvars(s videoState) {
+	cvars.VideoWidth.SetByString(strconv.FormatInt(int64(s.width), 10))
+	cvars.VideoHeight.SetByString(strconv.FormatInt(int64(s.height), 10))
+	cvars.VideoFullscreen.SetByString(b2s(s.fullscreen))
+	cvars.VideoVerticalSync.SetByString(b2s(s.vsync))
+	cvars.VideoBorderLess.SetByString(b2s(s.borderless))
+	cvars.VideoDesktopFullscreen.SetByString(b2s(s.desktopFullscreen))
 }
 
 func describeCurrentMode(_ cbuf.Arguments) error {
@@ -275,13 +312,16 @@ func init() {
 	addCommand("vid_describecurrentmode", describeCurrentMode)
 	addCommand("vid_describemodes", describeModes)
 	addCommand("vid_unlock", vidUnlock)
-	addCommand("vid_restart", func(_ cbuf.Arguments) error { return vidRestart() })
+	addCommand("vid_restart", func(_ cbuf.Arguments) error {
+		_, err := vidRestart()
+		return err
+	})
 	addCommand("vid_test", vidTest)
 }
 
-func vidRestart() error {
+func vidRestart() (bool, error) {
 	if videoLocked || !videoChanged {
-		return nil
+		return false, nil
 	}
 
 	width := int32(cvars.VideoWidth.Value())
@@ -289,42 +329,40 @@ func vidRestart() error {
 	fullscreen := cvars.VideoFullscreen.Bool()
 
 	if !checkDisplayMode(width, height, fullscreen) {
-		return nil
+		return false, nil
 	}
 
 	if err := videoSetMode(width, height, fullscreen); err != nil {
-		return err
+		return false, err
 	}
 
 	syncVideoCvars()
 	updateMouseGrab()
-	return nil
+	return true, nil
 }
 
 func vidTest(_ cbuf.Arguments) error {
 	if videoLocked || !videoChanged {
 		return nil
 	}
-	oldWidth, oldHeight := window.Size()
-	oldFullscreen := window.Fullscreen()
+	oldState := activeVideoState
 
-	if err := vidRestart(); err != nil {
+	applied, err := vidRestart()
+	if err != nil {
 		return err
+	}
+	if !applied {
+		return nil
 	}
 
 	ok, err := screen.ModalMessage("Would you like to keep this\nvideo mode? (y/n)\n", time.Second*5)
 	if err != nil {
-		QError(err.Error())
+		return err
 	}
 	if !ok {
-		cvars.VideoWidth.SetValue(float32(oldWidth))
-		cvars.VideoHeight.SetValue(float32(oldHeight))
-		if oldFullscreen {
-			cvars.VideoFullscreen.SetByString("1")
-		} else {
-			cvars.VideoFullscreen.SetByString("0")
-		}
-		if err := vidRestart(); err != nil {
+		applyVideoStateToCvars(oldState)
+		videoChanged = true
+		if _, err := vidRestart(); err != nil {
 			return err
 		}
 	}

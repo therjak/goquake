@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"goquake/cbuf"
 	"goquake/cvar"
 	"goquake/cvars"
 	"goquake/filesystem"
@@ -243,5 +244,94 @@ func TestCheckDisplayMode(t *testing.T) {
 				t.Errorf("checkDisplayMode(%d, %d, %v) = %v, want %v", tc.width, tc.height, tc.fullscreen, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestApplyVideoStateToCvars(t *testing.T) {
+	origVals := map[*cvar.Cvar]string{
+		cvars.VideoBorderLess:        cvars.VideoBorderLess.String(),
+		cvars.VideoDesktopFullscreen: cvars.VideoDesktopFullscreen.String(),
+		cvars.VideoFullscreen:        cvars.VideoFullscreen.String(),
+		cvars.VideoHeight:            cvars.VideoHeight.String(),
+		cvars.VideoVerticalSync:      cvars.VideoVerticalSync.String(),
+		cvars.VideoWidth:             cvars.VideoWidth.String(),
+	}
+	origChanged := videoChanged
+	t.Cleanup(func() {
+		for cv, v := range origVals {
+			cv.SetByString(v)
+		}
+		videoChanged = origChanged
+	})
+
+	cvars.VideoWidth.SetByString("1920")
+	cvars.VideoHeight.SetByString("1080")
+	cvars.VideoFullscreen.SetByString("1")
+	cvars.VideoVerticalSync.SetByString("1")
+	cvars.VideoBorderLess.SetByString("1")
+	cvars.VideoDesktopFullscreen.SetByString("1")
+
+	applyVideoStateToCvars(videoState{
+		width:             1280,
+		height:            720,
+		fullscreen:        false,
+		vsync:             false,
+		borderless:        false,
+		desktopFullscreen: false,
+	})
+
+	if got := cvars.VideoWidth.String(); got != "1280" {
+		t.Errorf("vid_width = %q, want %q", got, "1280")
+	}
+	if got := cvars.VideoHeight.String(); got != "720" {
+		t.Errorf("vid_height = %q, want %q", got, "720")
+	}
+	if got := cvars.VideoFullscreen.String(); got != "0" {
+		t.Errorf("vid_fullscreen = %q, want %q", got, "0")
+	}
+	if got := cvars.VideoVerticalSync.String(); got != "0" {
+		t.Errorf("vid_vsync = %q, want %q", got, "0")
+	}
+	if got := cvars.VideoBorderLess.String(); got != "0" {
+		t.Errorf("vid_borderless = %q, want %q", got, "0")
+	}
+	if got := cvars.VideoDesktopFullscreen.String(); got != "0" {
+		t.Errorf("vid_desktopfullscreen = %q, want %q", got, "0")
+	}
+}
+
+func TestVidRestartAndTestRejectInvalidMode(t *testing.T) {
+	origW := cvars.VideoWidth.String()
+	origH := cvars.VideoHeight.String()
+	origFS := cvars.VideoFullscreen.String()
+	origDesktopFS := cvars.VideoDesktopFullscreen.String()
+	origLocked := videoLocked
+	origChanged := videoChanged
+	t.Cleanup(func() {
+		cvars.VideoWidth.SetByString(origW)
+		cvars.VideoHeight.SetByString(origH)
+		cvars.VideoFullscreen.SetByString(origFS)
+		cvars.VideoDesktopFullscreen.SetByString(origDesktopFS)
+		videoLocked = origLocked
+		videoChanged = origChanged
+	})
+
+	cvars.VideoDesktopFullscreen.SetByString("0")
+	cvars.VideoFullscreen.SetByString("0")
+	cvars.VideoWidth.SetByString("100")
+	cvars.VideoHeight.SetByString("100")
+	videoLocked = false
+	videoChanged = true
+
+	applied, err := vidRestart()
+	if err != nil {
+		t.Fatalf("vidRestart() unexpected error: %v", err)
+	}
+	if applied {
+		t.Fatalf("vidRestart() applied = true, want false for invalid mode")
+	}
+
+	if err := vidTest(cbuf.Arguments{}); err != nil {
+		t.Fatalf("vidTest() unexpected error: %v", err)
 	}
 }
