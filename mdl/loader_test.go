@@ -623,3 +623,85 @@ func TestCalcFramesLargeFiniteCoords(t *testing.T) {
 		t.Fatalf("Maxs = %v, want [3e20 4e20 12e20]", got)
 	}
 }
+
+func TestLoadSkipRenderData(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*testMDL)
+	}{
+		{"single skin", func(m *testMDL) {
+			m.hdr.Flags = 0x123 // upper bits masked to 0x23
+			m.hdr.SyncType = ST_RAND
+			m.skinData = []byte{9, 9, 9, 240}
+		}},
+		{"group skin and group frames", func(m *testMDL) {
+			m.skinType = ALIAS_SKIN_GROUP
+			m.skinCount = 2
+			m.skinIntervals = []float32{0.1, 0.2}
+			m.groupSkins = [][]byte{{1, 2, 3, 4}, {5, 6, 7, 240}}
+			m.frameType = ALIAS_GROUP
+			m.groupFrames = 2
+			m.intervals = []float32{0.25, 0.5}
+		}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := validTestMDL()
+			tc.mutate(&m)
+
+			full, err := load("model.mdl", m.encode(t))
+			if err != nil {
+				t.Fatalf("full load error: %v", err)
+			}
+			meta, err := loadWithOptions("model.mdl", m.encode(t), qm.LoadOptions{SkipRenderData: true})
+			if err != nil {
+				t.Fatalf("SkipRenderData load error: %v", err)
+			}
+
+			if meta.Mins() != full.Mins() || meta.Maxs() != full.Maxs() {
+				t.Fatalf("bounds = (%v, %v), want (%v, %v)", meta.Mins(), meta.Maxs(), full.Mins(), full.Maxs())
+			}
+			if meta.Radius != full.Radius || meta.YawRadius != full.YawRadius {
+				t.Fatalf("radii = (%v, %v), want (%v, %v)", meta.Radius, meta.YawRadius, full.Radius, full.YawRadius)
+			}
+			if meta.Flags() != full.Flags() || meta.SyncType != full.SyncType || meta.PoseCount() != full.PoseCount() {
+				t.Fatalf("metadata mismatch: got flags=%d sync=%d poses=%d, want %d %d %d",
+					meta.Flags(), meta.SyncType, meta.PoseCount(), full.Flags(), full.SyncType, full.PoseCount())
+			}
+			if len(meta.Textures) != 0 || len(meta.FBTextures) != 0 || len(meta.SkinIntervals) != 0 {
+				t.Fatalf("expected no skin data, got textures=%d fb=%d intervals=%d",
+					len(meta.Textures), len(meta.FBTextures), len(meta.SkinIntervals))
+			}
+			if verts, idx := meta.TakeBuffers(); len(verts) != 0 || len(idx) != 0 {
+				t.Fatalf("expected no buffer data, got verts=%d idx=%d", len(verts), len(idx))
+			}
+		})
+	}
+
+	t.Run("truncated stream still fails", func(t *testing.T) {
+		m := validTestMDL()
+		var buf bytes.Buffer
+		_ = binary.Write(&buf, binary.LittleEndian, m.hdr)
+		_ = binary.Write(&buf, binary.LittleEndian, int32(ALIAS_SKIN_SINGLE))
+		buf.Write([]byte{1, 2}) // truncated skin, no frames
+		if _, err := loadWithOptions("trunc.mdl", bytes.NewReader(buf.Bytes()), qm.LoadOptions{SkipRenderData: true}); err == nil {
+			t.Fatalf("expected error for truncated stream, got nil")
+		}
+	})
+}
+
+func TestTakeBuffersClearsStagingData(t *testing.T) {
+	mod, err := load("test.mdl", validTestMDL().encode(t))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	verts, indices := mod.TakeBuffers()
+	if len(verts) == 0 || len(indices) == 0 {
+		t.Fatalf("expected non-empty buffers on first TakeBuffers, got verts=%d indices=%d", len(verts), len(indices))
+	}
+	verts2, indices2 := mod.TakeBuffers()
+	if verts2 != nil || indices2 != nil {
+		t.Fatalf("expected nil buffers on second TakeBuffers, got verts=%v indices=%v", verts2, indices2)
+	}
+}

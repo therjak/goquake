@@ -20,8 +20,32 @@ func newAliasDrawProgram() (*glh.Program, error) {
 	return glh.NewProgram(vertexSourceAliasDrawer, fragmentSourceAliasDrawer)
 }
 
+type aliasBuffers struct {
+	vbo *glh.Buffer
+	ebo *glh.Buffer
+}
+
+var aliasModelBuffers = make(map[*mdl.Model]aliasBuffers)
+
+func uploadAliasBuffers(m *mdl.Model) {
+	verts, indices := m.TakeBuffers()
+	if len(verts) == 0 || len(indices) == 0 {
+		return
+	}
+	ebo := glh.NewBuffer(glh.ElementArrayBuffer)
+	ebo.UploadData(2*len(indices), glh.Ptr(indices))
+
+	vbo := glh.NewBuffer(glh.ArrayBuffer)
+	vbo.UploadData(len(verts), glh.Ptr(verts))
+
+	aliasModelBuffers[m] = aliasBuffers{vbo: vbo, ebo: ebo}
+}
+
+func clearAliasBuffers() {
+	clear(aliasModelBuffers)
+}
+
 type qAliasDrawer struct {
-	// vbo and ebo are stored in mdl.Model
 	vao            *glh.VertexArray
 	prog           *glh.Program
 	projection     int32
@@ -294,7 +318,8 @@ func calcShadeVector(e *Entity) vec.Vec3 {
 }
 
 func drawAliasFrame(m *mdl.Model, ld *lerpData, tx, fb *texture.Texture, e *Entity, alpha float32, mv, p qUniform, useTranslate bool, top, bottom int) {
-	if m.VertexArrayBuffer == nil || m.VertexElementArrayBuffer == nil {
+	bufs, ok := aliasModelBuffers[m]
+	if !ok || bufs.vbo == nil || bufs.ebo == nil {
 		return
 	}
 	poseCount := m.PoseCount()
@@ -314,8 +339,8 @@ func drawAliasFrame(m *mdl.Model, ld *lerpData, tx, fb *texture.Texture, e *Enti
 	}
 	aliasDrawer.prog.Use()
 	aliasDrawer.vao.Bind()
-	m.VertexArrayBuffer.Bind()
-	m.VertexElementArrayBuffer.Bind()
+	bufs.vbo.Bind()
+	bufs.ebo.Bind()
 
 	gl.EnableVertexAttribArray(0) // pose1vert
 	defer gl.DisableVertexAttribArray(0)

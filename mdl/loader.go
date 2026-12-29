@@ -11,7 +11,6 @@ import (
 	"math"
 
 	"goquake/filesystem"
-	"goquake/glh"
 	"goquake/math/vec"
 	qm "goquake/model"
 	"goquake/texture"
@@ -36,11 +35,11 @@ type Model struct {
 	Scale     vec.Vec3
 	Translate vec.Vec3
 	SkinCount int
-	// VerticeCount is the number of vertices in VertexArrayBuffer
+	// VerticeCount is the number of vertices in the vertex buffer
 	VerticeCount int
-	// IndiceCount is the number of indices in VertexElementArrayBuffer
+	// IndiceCount is the number of indices in the element index buffer
 	IndiceCount int
-	// STOffset is the offset inside the VertexArrayBuffer to the st values
+	// STOffset is the byte offset inside the vertex buffer to the st values
 	STOffset int
 	SyncType int
 
@@ -53,17 +52,15 @@ type Model struct {
 	Radius        float32
 	YawRadius     float32
 
-	VertexElementArrayBuffer     *glh.Buffer
 	vertexElementArrayBufferData []uint16
 
-	// VertexArrayBuffer is a gl.Buffer with following data layout:
+	// vertexArrayBufferData has the following data layout:
 	// ([ 4 uint8 xyzw, 4 int8 normal(xyzw) ] * numverts ) * posecount
 	// (2 float32 s,t texcoord)
 	// use an offset to jump to correct pose, afterwards you have numverts
 	// vertices with normals as the actual 'model'
 	// the texcoords are consecutive at the end of the vbo (use STOffset) and
 	// match the order of the verts inside a pose
-	VertexArrayBuffer     *glh.Buffer
 	vertexArrayBufferData []byte
 }
 
@@ -115,8 +112,8 @@ func (q *Model) PoseCount() int {
 	return last.FirstPose + last.NumPoses
 }
 
-func loadM(name string, file filesystem.File) ([]qm.Model, error) {
-	mod, err := load(name, file)
+func loadM(name string, file filesystem.File, opts qm.LoadOptions) ([]qm.Model, error) {
+	mod, err := loadWithOptions(name, file, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -314,6 +311,10 @@ func isFiniteVec3(v [3]float32) bool {
 }
 
 func load(name string, buf io.ReadSeeker) (*Model, error) {
+	return loadWithOptions(name, buf, qm.LoadOptions{})
+}
+
+func loadWithOptions(name string, buf io.ReadSeeker, opts qm.LoadOptions) (*Model, error) {
 	mod := &Model{
 		name: name,
 	}
@@ -365,6 +366,7 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 	mod.SyncType = int(h.SyncType)
 	mod.flags = (int(h.Flags & 0xff))
 
+	skinSize := int64(h.SkinWidth) * int64(h.SkinHeight)
 	for i := int32(0); i < h.SkinCount; i++ { // See Mod_LoadAllSkins
 		skinType := int32(0)
 		err := binary.Read(buf, binary.LittleEndian, &skinType)
@@ -372,6 +374,12 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 			return nil, err
 		}
 		if skinType == ALIAS_SKIN_SINGLE {
+			if opts.SkipRenderData {
+				if _, err := buf.Seek(skinSize, io.SeekCurrent); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			tn := fmt.Sprintf("%s:frame%d", name, i)
 			t, fbt, err := loadSkin(tn, h.SkinWidth, h.SkinHeight, buf)
 			if err != nil {
@@ -392,6 +400,13 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 			}
 			if skinCount < 1 || skinCount > MaxAliasGroupSkins {
 				return nil, fmt.Errorf("model %s has invalid # of group skins: %d", name, skinCount)
+			}
+			if opts.SkipRenderData {
+				// Skip skinCount float32 intervals plus skinCount raw skins.
+				if _, err := buf.Seek(int64(skinCount)*(4+skinSize), io.SeekCurrent); err != nil {
+					return nil, err
+				}
+				continue
 			}
 			skinInterval := make([]float32, skinCount)
 			if err := binary.Read(buf, binary.LittleEndian, &skinInterval); err != nil {
@@ -422,28 +437,38 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 		}
 	}
 
-	rawCoords := make([]skinVertex, h.VerticeCount)
-	if err := binary.Read(buf, binary.LittleEndian, rawCoords); err != nil {
-		return nil, err
-	}
-	texCoords := make([]textureCoord, h.VerticeCount)
-	for i := int32(0); i < h.VerticeCount; i++ {
-		texCoords[i] = textureCoord{
-			onSeam: rawCoords[i].OnSeam != 0,
-			s:      (float32(rawCoords[i].S) + 0.5) / float32(h.SkinWidth),
-			t:      (float32(rawCoords[i].T) + 0.5) / float32(h.SkinHeight),
+	var texCoords []textureCoord
+	var triangles []triangle
+	if opts.SkipRenderData {
+		skipBytes := int64(h.VerticeCount)*int64(binary.Size(skinVertex{})) +
+			int64(h.TriangleCount)*int64(binary.Size(triangle{}))
+		if _, err := buf.Seek(skipBytes, io.SeekCurrent); err != nil {
+			return nil, err
 		}
-	}
+	} else {
+		rawCoords := make([]skinVertex, h.VerticeCount)
+		if err := binary.Read(buf, binary.LittleEndian, rawCoords); err != nil {
+			return nil, err
+		}
+		texCoords = make([]textureCoord, h.VerticeCount)
+		for i := int32(0); i < h.VerticeCount; i++ {
+			texCoords[i] = textureCoord{
+				onSeam: rawCoords[i].OnSeam != 0,
+				s:      (float32(rawCoords[i].S) + 0.5) / float32(h.SkinWidth),
+				t:      (float32(rawCoords[i].T) + 0.5) / float32(h.SkinHeight),
+			}
+		}
 
-	triangles := make([]triangle, h.TriangleCount)
-	if err := binary.Read(buf, binary.LittleEndian, triangles); err != nil {
-		return nil, err
-	}
-	for i := range triangles {
-		t := &triangles[i]
-		for _, v := range t.Vertices {
-			if v < 0 || v >= h.VerticeCount {
-				return nil, fmt.Errorf("model %s has triangle vertex index out of bounds: %d", name, v)
+		triangles = make([]triangle, h.TriangleCount)
+		if err := binary.Read(buf, binary.LittleEndian, triangles); err != nil {
+			return nil, err
+		}
+		for i := range triangles {
+			t := &triangles[i]
+			for _, v := range t.Vertices {
+				if v < 0 || v >= h.VerticeCount {
+					return nil, fmt.Errorf("model %s has triangle vertex index out of bounds: %d", name, v)
+				}
 			}
 		}
 	}
@@ -507,7 +532,9 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 	if err := calcFrames(mod, &h, fs); err != nil {
 		return nil, err
 	}
-	mod.setupBuffers(fs, texCoords, triangles)
+	if !opts.SkipRenderData {
+		mod.setupBuffers(fs, texCoords, triangles)
+	}
 
 	return mod, nil
 }
@@ -591,17 +618,14 @@ func (m *Model) setupBuffers(frames []frame, texCoords []textureCoord, triangles
 	m.vertexArrayBufferData = vboBuf.Bytes()
 }
 
-func (m *Model) UploadBuffer() {
-	if len(m.vertexElementArrayBufferData) == 0 || len(m.vertexArrayBufferData) == 0 {
-		return
-	}
-	m.VertexElementArrayBuffer = glh.NewBuffer(glh.ElementArrayBuffer)
-	m.VertexElementArrayBuffer.UploadData(2*len(m.vertexElementArrayBufferData), glh.Ptr(m.vertexElementArrayBufferData))
-	m.vertexElementArrayBufferData = nil
-
-	m.VertexArrayBuffer = glh.NewBuffer(glh.ArrayBuffer)
-	m.VertexArrayBuffer.UploadData(len(m.vertexArrayBufferData), glh.Ptr(m.vertexArrayBufferData))
+// TakeBuffers returns the CPU-side vertex and element index buffer data
+// and clears the internal staging slices so they can be garbage collected.
+func (m *Model) TakeBuffers() (vertices []byte, indices []uint16) {
+	vertices = m.vertexArrayBufferData
+	indices = m.vertexElementArrayBufferData
 	m.vertexArrayBufferData = nil
+	m.vertexElementArrayBufferData = nil
+	return vertices, indices
 }
 
 func calcFrames(mod *Model, pheader *header, frames []frame) error {
