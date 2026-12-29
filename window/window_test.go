@@ -184,13 +184,14 @@ func TestDedupeDisplayModes(t *testing.T) {
 	in := []DisplayMode{
 		{1920, 1200},
 		{1920, 1200}, // duplicate (e.g. different refresh rate)
+		{1280, 720},  // out of order
 		{1920, 1080}, // same width, different height
 		{1440, 900},
 		{1280, 1024},
 		{1280, 960}, // same width, different height
-		{1280, 720}, // same width, different height
-		{1280, 720}, // duplicate
+		{1280, 720}, // non-adjacent duplicate
 		{960, 720},  // different width, same height
+		{1920, 1080}, // non-adjacent duplicate
 	}
 	got := dedupeDisplayModes(in)
 	want := []DisplayMode{
@@ -208,6 +209,45 @@ func TestDedupeDisplayModes(t *testing.T) {
 	for i := range want {
 		if got[i] != want[i] {
 			t.Errorf("got[%d] = %v, want %v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestFilterDisplayModes(t *testing.T) {
+	in := []sdl.DisplayMode{
+		{Format: sdl.PIXELFORMAT_RGB888, W: 1920, H: 1080, RefreshRate: 144},
+		{Format: sdl.PIXELFORMAT_RGB888, W: 1920, H: 1080, RefreshRate: 60},
+		{Format: sdl.PIXELFORMAT_RGB888, W: 1280, H: 720, RefreshRate: 60},
+		{Format: sdl.PIXELFORMAT_RGB565, W: 1920, H: 1080, RefreshRate: 60},
+		{Format: sdl.PIXELFORMAT_RGB565, W: 1024, H: 768, RefreshRate: 60},
+	}
+
+	got := filterDisplayModes(in, sdl.PIXELFORMAT_RGB888, true)
+	want := []DisplayMode{
+		{1920, 1080},
+		{1280, 720},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("filtered len = %d, want %d (%v)", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("filtered[%d] = %v, want %v", i, got[i], want[i])
+		}
+	}
+
+	gotUnfiltered := filterDisplayModes(in, 0, false)
+	wantUnfiltered := []DisplayMode{
+		{1920, 1080},
+		{1280, 720},
+		{1024, 768},
+	}
+	if len(gotUnfiltered) != len(wantUnfiltered) {
+		t.Fatalf("unfiltered len = %d, want %d (%v)", len(gotUnfiltered), len(wantUnfiltered), gotUnfiltered)
+	}
+	for i := range wantUnfiltered {
+		if gotUnfiltered[i] != wantUnfiltered[i] {
+			t.Errorf("unfiltered[%d] = %v, want %v", i, gotUnfiltered[i], wantUnfiltered[i])
 		}
 	}
 }

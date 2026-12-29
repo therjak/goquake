@@ -3,8 +3,10 @@
 package window
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
+	"slices"
 	"unsafe"
 
 	"goquake/glh"
@@ -113,25 +115,45 @@ func (w *Window) DisplayModes() []DisplayMode {
 	if err != nil || num <= 0 {
 		return nil
 	}
-	raw := make([]DisplayMode, 0, num)
+	current, curErr := sdl.GetDesktopDisplayMode(display)
+	raw := make([]sdl.DisplayMode, 0, num)
 	for i := range num {
 		m, err := sdl.GetDisplayMode(display, i)
 		if err != nil {
 			continue
 		}
-		raw = append(raw, DisplayMode{Width: m.W, Height: m.H})
+		raw = append(raw, m)
 	}
-	return dedupeDisplayModes(raw)
+	return filterDisplayModes(raw, current.Format, curErr == nil)
+}
+
+func filterDisplayModes(modes []sdl.DisplayMode, format uint32, filterFormat bool) []DisplayMode {
+	filtered := make([]DisplayMode, 0, len(modes))
+	for _, m := range modes {
+		if filterFormat && m.Format != format {
+			continue
+		}
+		filtered = append(filtered, DisplayMode{Width: m.W, Height: m.H})
+	}
+	return dedupeDisplayModes(filtered)
 }
 
 func dedupeDisplayModes(modes []DisplayMode) []DisplayMode {
+	seen := make(map[DisplayMode]struct{}, len(modes))
 	out := make([]DisplayMode, 0, len(modes))
 	for _, m := range modes {
-		if len(out) > 0 && out[len(out)-1] == m {
+		if _, ok := seen[m]; ok {
 			continue
 		}
+		seen[m] = struct{}{}
 		out = append(out, m)
 	}
+	slices.SortFunc(out, func(a, b DisplayMode) int {
+		if a.Width != b.Width {
+			return cmp.Compare(b.Width, a.Width)
+		}
+		return cmp.Compare(b.Height, a.Height)
+	})
 	return out
 }
 
