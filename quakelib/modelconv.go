@@ -57,16 +57,28 @@ func loadModel(name string) (model.Model, error) {
 	return nil, fmt.Errorf("LoadModel err: %v", err)
 }
 
+func modelListContains(list, name string) bool {
+	if name == "" {
+		return false
+	}
+	for entry := range strings.SplitSeq(list, ",") {
+		if strings.TrimSpace(entry) == name {
+			return true
+		}
+	}
+	return false
+}
+
 func setExtraFlags(m model.Model) {
 	switch mt := m.(type) {
 	case *mdl.Model:
-		if strings.Contains(cvars.RNoLerpList.String(), mt.Name()) {
+		if modelListContains(cvars.RNoLerpList.String(), mt.Name()) {
 			mt.AddFlag(mdl.NoLerp)
 		}
-		if strings.Contains(cvars.RNoShadowList.String(), mt.Name()) {
+		if modelListContains(cvars.RNoShadowList.String(), mt.Name()) {
 			mt.AddFlag(mdl.NoShadow)
 		}
-		if strings.Contains(cvars.RFullBrightList.String(), mt.Name()) {
+		if modelListContains(cvars.RFullBrightList.String(), mt.Name()) {
 			mt.AddFlag(mdl.FullBrightHack)
 		}
 	}
