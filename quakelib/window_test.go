@@ -14,6 +14,7 @@ import (
 	"goquake/filesystem"
 	kc "goquake/keycode"
 	"goquake/keys"
+	"goquake/menu"
 	"goquake/window"
 )
 
@@ -734,5 +735,103 @@ func TestResolveInitVideoMode(t *testing.T) {
 				t.Errorf("resolveInitVideoMode() = %+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestMenuItemVerticalSyncRespectsSwapControl(t *testing.T) {
+	origSwapControl := glSwapControl
+	origBuf := cmdBuf
+	t.Cleanup(func() {
+		glSwapControl = origSwapControl
+		cmdBuf = origBuf
+	})
+
+	item := &MenuItemVerticalSync{}
+
+	glSwapControl = false
+	cmdBuf = cbuf.CommandBuffer{}
+	item.Left()
+	item.Right()
+	item.Enter()
+	if got := string(cmdBuf.Buf()); got != "" {
+		t.Fatalf("expected no commands when glSwapControl=false, got %q", got)
+	}
+
+	glSwapControl = true
+	cmdBuf = cbuf.CommandBuffer{}
+	item.Enter()
+	if got := string(cmdBuf.Buf()); got != "toggle vid_vsync\n" {
+		t.Fatalf("expected toggle command when glSwapControl=true, got %q", got)
+	}
+}
+
+func TestVideoMenuAcceptAndLeaveSyncCvars(t *testing.T) {
+	fw := &fakeVideoWindow{
+		desktopW: 1920,
+		desktopH: 1080,
+		vsyncOK:  true,
+		bpp:      32,
+		modes: []window.DisplayMode{
+			{Width: 1920, Height: 1080},
+			{Width: 1280, Height: 720},
+		},
+	}
+	setupFakeVideoWindow(t, fw)
+
+	origMenuState := qmenu.state
+	origKeyDest := keyDestination
+	t.Cleanup(func() {
+		qmenu.state = origMenuState
+		keyDestination = origKeyDest
+	})
+
+	// Establish active 1280x720 windowed mode.
+	cvars.VideoWidth.SetByString("1280")
+	cvars.VideoHeight.SetByString("720")
+	cvars.VideoFullscreen.SetByString("0")
+	cvars.VideoDesktopFullscreen.SetByString("0")
+	videoChanged = true
+	if applied, err := vidRestart(); err != nil || !applied {
+		t.Fatalf("initial vidRestart() = (%v, %v), want (true, nil)", applied, err)
+	}
+
+	// Leaving video menu via toggleMenu discards unapplied cvar edits.
+	qmenu.state = menu.Video
+	keyDestination = keys.Menu
+	cvars.VideoWidth.SetByString("1920")
+	cvars.VideoHeight.SetByString("1080")
+	toggleMenu()
+	if got := cvars.VideoWidth.String(); got != "1280" {
+		t.Errorf("vid_width after toggleMenu = %q, want %q", got, "1280")
+	}
+	if videoChanged {
+		t.Errorf("videoChanged = true after toggleMenu, want false")
+	}
+
+	// MenuItemVideoAccept rejects invalid mode, syncs cvars, and keeps video menu open.
+	qmenu.state = menu.Video
+	keyDestination = keys.Menu
+	cvars.VideoWidth.SetByString("100")
+	cvars.VideoHeight.SetByString("100")
+	(&MenuItemVideoAccept{}).Enter()
+	if qmenu.state != menu.Video {
+		t.Errorf("qmenu.state = %d after invalid accept, want menu.Video (%d)", qmenu.state, menu.Video)
+	}
+	if got := cvars.VideoWidth.String(); got != "1280" {
+		t.Errorf("vid_width after invalid accept = %q, want %q", got, "1280")
+	}
+	if videoChanged {
+		t.Errorf("videoChanged = true after invalid accept, want false")
+	}
+
+	// MenuItemVideoAccept applies valid mode and exits menu.
+	cvars.VideoWidth.SetByString("1920")
+	cvars.VideoHeight.SetByString("1080")
+	(&MenuItemVideoAccept{}).Enter()
+	if qmenu.state != menu.None || keyDestination != keys.Game {
+		t.Errorf("after valid accept: menu=%d dest=%v, want None/Game", qmenu.state, keyDestination)
+	}
+	if w, h := fw.Size(); w != 1920 || h != 1080 {
+		t.Errorf("window size = %dx%d, want 1920x1080", w, h)
 	}
 }

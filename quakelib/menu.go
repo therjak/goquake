@@ -25,40 +25,54 @@ func blink() byte {
 	// return int(qtime.QTime().Seconds()*4) & 1
 }
 
+func leaveVideoMenu() {
+	if qmenu.state == menu.Video {
+		syncVideoCvars()
+	}
+}
+
 func init() {
 	addCommand("togglemenu", func(_ cbuf.Arguments) error {
 		toggleMenu()
 		return nil
 	})
 	addCommand("menu_main", func(_ cbuf.Arguments) error {
+		leaveVideoMenu()
 		enterMenuMain()
 		return nil
 	})
 	addCommand("menu_singleplayer", func(_ cbuf.Arguments) error {
+		leaveVideoMenu()
 		enterSinglePlayerMenu()
 		return nil
 	})
 	addCommand("menu_load", func(_ cbuf.Arguments) error {
+		leaveVideoMenu()
 		enterLoadMenu()
 		return nil
 	})
 	addCommand("menu_save", func(_ cbuf.Arguments) error {
+		leaveVideoMenu()
 		enterSaveMenu()
 		return nil
 	})
 	addCommand("menu_multiplayer", func(_ cbuf.Arguments) error {
+		leaveVideoMenu()
 		enterMultiPlayerMenu()
 		return nil
 	})
 	addCommand("menu_setup", func(_ cbuf.Arguments) error {
+		leaveVideoMenu()
 		enterNetSetupMenu()
 		return nil
 	})
 	addCommand("menu_options", func(_ cbuf.Arguments) error {
+		leaveVideoMenu()
 		enterMenuOptions()
 		return nil
 	})
 	addCommand("menu_keys", func(_ cbuf.Arguments) error {
+		leaveVideoMenu()
 		enterMenuKeys()
 		return nil
 	})
@@ -67,10 +81,12 @@ func init() {
 		return nil
 	})
 	addCommand("help", func(_ cbuf.Arguments) error {
+		leaveVideoMenu()
 		enterMenuHelp()
 		return nil
 	})
 	addCommand("menu_quit", func(_ cbuf.Arguments) error {
+		leaveVideoMenu()
 		enterQuitMenu()
 		return nil
 	})
@@ -150,6 +166,7 @@ func toggleMenu() {
 	qmenu.playEnterSound = true
 
 	if keyDestination == keys.Menu {
+		leaveVideoMenu()
 		if qmenu.state != menu.Main {
 			enterMenuMain()
 			return
@@ -165,6 +182,7 @@ func toggleMenu() {
 }
 
 func enterMenuNone() {
+	leaveVideoMenu()
 	inputActivate()
 	keyDestination = keys.Game
 	qmenu.state = menu.None

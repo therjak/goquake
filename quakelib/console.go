@@ -159,6 +159,9 @@ func (c *qconsole) Toggle() {
 			enterMenuMain()
 		}
 	} else {
+		if keyDestination == keys.Menu {
+			leaveVideoMenu()
+		}
 		IN_Deactivate()
 		keyDestination = keys.Console
 	}

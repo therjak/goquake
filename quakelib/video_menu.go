@@ -3,11 +3,10 @@ package quakelib
 
 import (
 	"fmt"
+	"log/slog"
 
 	"goquake/cvars"
 	kc "goquake/keycode"
-	"goquake/keys"
-	"goquake/menu"
 )
 
 type qVideoMenu struct {
@@ -18,7 +17,6 @@ type qVideoMenu struct {
 func (m *qVideoMenu) HandleKey(key kc.KeyCode) {
 	switch key {
 	case kc.ESCAPE, kc.BBUTTON:
-		// FIXME: there are other ways to leave menu
 		syncVideoCvars()
 		localSound(lsMenu1)
 		enterMenuOptions()
@@ -94,9 +92,16 @@ func (m *MenuItemFullscreen) Draw() {
 
 type MenuItemVerticalSync struct{ qMenuItem }
 
-func (m *MenuItemVerticalSync) Left()  { cmdBuf.AddText("toggle vid_vsync\n") }
-func (m *MenuItemVerticalSync) Right() { cmdBuf.AddText("toggle vid_vsync\n") }
-func (m *MenuItemVerticalSync) Enter() { cmdBuf.AddText("toggle vid_vsync\n") }
+func (m *MenuItemVerticalSync) toggle() {
+	if !glSwapControl {
+		return
+	}
+	cmdBuf.AddText("toggle vid_vsync\n")
+}
+
+func (m *MenuItemVerticalSync) Left()  { m.toggle() }
+func (m *MenuItemVerticalSync) Right() { m.toggle() }
+func (m *MenuItemVerticalSync) Enter() { m.toggle() }
 func (m *MenuItemVerticalSync) Draw() {
 	drawString(16, m.Y, "     Vertical sync")
 	if glSwapControl {
@@ -116,10 +121,17 @@ func (m *MenuItemVideoTest) Draw() {
 type MenuItemVideoAccept struct{ qMenuItem }
 
 func (m *MenuItemVideoAccept) Enter() {
-	cmdBuf.AddText("vid_restart\n")
-	keyDestination = keys.Game
-	qmenu.state = menu.None
-	inputActivate()
+	applied, err := vidRestart()
+	if err != nil {
+		slog.Error("Failed to apply video mode", slog.Any("err", err))
+		syncVideoCvars()
+		return
+	}
+	if !applied && videoChanged {
+		syncVideoCvars()
+		return
+	}
+	enterMenuNone()
 }
 func (m *MenuItemVideoAccept) Draw() {
 	drawString(16, m.Y, "     Apply changes")

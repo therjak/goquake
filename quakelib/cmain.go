@@ -445,6 +445,11 @@ func HostWriteConfiguration() error {
 		return nil
 	}
 
+	if videoInitialized && videoChanged {
+		applyVideoStateToCvars(activeVideoState)
+		videoChanged = false
+	}
+
 	var b bytes.Buffer
 	if err := writeKeyBindings(&b); err != nil {
 		return fmt.Errorf("Couldn't write config.cfg: %w\n", err)
