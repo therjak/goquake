@@ -56,12 +56,20 @@ func InitIcon() {
 	bmp.Free()
 }
 
+func isFullscreen(flags uint32) bool {
+	return flags&sdl.WINDOW_FULLSCREEN != 0
+}
+
+func isDesktopFullscreen(flags uint32) bool {
+	return flags&sdl.WINDOW_FULLSCREEN_DESKTOP == sdl.WINDOW_FULLSCREEN_DESKTOP
+}
+
 func Fullscreen() bool {
-	return window.GetFlags()&sdl.WINDOW_FULLSCREEN != 0
+	return isFullscreen(window.GetFlags())
 }
 
 func DesktopFullscreen() bool {
-	return window.GetFlags()&sdl.WINDOW_FULLSCREEN_DESKTOP != 0
+	return isDesktopFullscreen(window.GetFlags())
 }
 
 func VSync() bool {
