@@ -152,6 +152,12 @@ func TestLoadValidation(t *testing.T) {
 		{"frame group zero frames", func(m *testMDL) { m.frameType = ALIAS_GROUP; m.groupFrames = 0 }},
 		{"frame group negative frames", func(m *testMDL) { m.frameType = ALIAS_GROUP; m.groupFrames = -1 }},
 		{"frame group too many frames", func(m *testMDL) { m.frameType = ALIAS_GROUP; m.groupFrames = MaxAliasFrames + 1 }},
+		{"too many total poses", func(m *testMDL) {
+			m.hdr.FrameCount = MaxAliasPoses/MaxAliasFrames + 1
+			m.frameType = ALIAS_GROUP
+			m.groupFrames = MaxAliasFrames
+			m.intervals = make([]float32, MaxAliasFrames)
+		}},
 	}
 
 	for _, tc := range errCases {

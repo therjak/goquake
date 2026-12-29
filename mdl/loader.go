@@ -85,6 +85,7 @@ type TextureCoord struct {
 const (
 	MaxAliasVerts      = 2000
 	MaxAliasFrames     = 256
+	MaxAliasPoses      = 2048
 	MaxAliasTris       = 2048
 	MaxAliasSkins      = 32
 	MaxAliasGroupSkins = 256
@@ -368,6 +369,9 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 				fs[i].interval = intervals[0]
 			}
 		}
+		if mod.poseCount+groupFrames > MaxAliasPoses {
+			return nil, fmt.Errorf("model %s has too many poses: %d", name, mod.poseCount+groupFrames)
+		}
 		mod.poseCount += groupFrames
 		fs[i].fg = make([]frameGroup, groupFrames)
 		for fgi := range fs[i].fg {
@@ -443,11 +447,10 @@ func (m *Model) setupBuffers(frames []frame) {
 	m.IndiceCount = len(indices)
 	m.vertexElementArrayBufferData = indices
 
-	sizeofMeshPos := m.poseCount * m.verticeCount * 8 // 4 uint8 + 4 int8
-	sizeofTS := m.verticeCount * 8                    // 2 float32
-	vboBuf := bytes.NewBuffer(make([]byte, 0, sizeofMeshPos+sizeofTS))
-
 	m.VerticeCount = len(desc)
+	sizeofMeshPos := int(m.poseCount) * m.VerticeCount * 8 // 4 uint8 + 4 int8
+	sizeofTS := m.VerticeCount * 8                         // 2 float32
+	vboBuf := bytes.NewBuffer(make([]byte, 0, sizeofMeshPos+sizeofTS))
 	for fi := range frames {
 		f := &frames[fi]
 		for gi := range f.fg {
