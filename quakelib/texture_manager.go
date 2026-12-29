@@ -405,6 +405,10 @@ func (tm *texMgr) SetFilterModes(t *texture.Texture, target uint32) {
 		gl.TexParameterf(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, m.magfilter)
 		gl.TexParameterf(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, m.magfilter)
 	}
+	if t.Flags(texture.TexPrefClamp) {
+		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+	}
 }
 
 func (tm *texMgr) anisotropyCallback(cv *cvar.Cvar) {
