@@ -163,10 +163,12 @@ func hasDisplayMode(width, height int32) bool {
 }
 
 func validDisplayMode(width, height int32, fullscreen bool) bool {
-	if fullscreen {
-		if cvars.VideoDesktopFullscreen.Value() != 0 {
-			return true
-		}
+	return validDisplayModeWithDesktop(width, height, fullscreen, cvars.VideoDesktopFullscreen.Bool())
+}
+
+func validDisplayModeWithDesktop(width, height int32, fullscreen, desktopFullscreen bool) bool {
+	if fullscreen && desktopFullscreen {
+		return true
 	}
 
 	if width < 320 || height < 200 {
@@ -517,6 +519,88 @@ func readEarlyVideoCvars() {
 	}
 }
 
+type initVideoConfig struct {
+	desktop        DisplayMode
+	cvarWidth      int32
+	cvarHeight     int32
+	cvarFullscreen bool
+	cvarDesktopFS  bool
+	cvarFsaa       int
+	cmdCurrent     bool
+	cmdWidth       int
+	cmdHeight      int
+	cmdWindow      bool
+	cmdFullscreen  bool
+	cmdFsaa        int
+}
+
+type resolvedVideoMode struct {
+	width             int32
+	height            int32
+	fullscreen        bool
+	desktopFullscreen bool
+	fsaa              int
+}
+
+func resolveInitVideoMode(cfg initVideoConfig) resolvedVideoMode {
+	width := cfg.cvarWidth
+	height := cfg.cvarHeight
+	fullscreen := cfg.cvarFullscreen
+	desktopFS := cfg.cvarDesktopFS
+	fsaa := max(cfg.cvarFsaa, 0)
+	if cfg.cmdFsaa >= 0 {
+		fsaa = cfg.cmdFsaa
+	}
+
+	if cfg.cmdCurrent {
+		width = cfg.desktop.Width
+		height = cfg.desktop.Height
+		fullscreen = true
+	} else {
+		if cfg.cmdWidth >= 0 {
+			width = int32(cfg.cmdWidth)
+			if cfg.cmdHeight < 0 {
+				height = width * 3 / 4
+			}
+		}
+		if cfg.cmdHeight >= 0 {
+			height = int32(cfg.cmdHeight)
+			if cfg.cmdWidth < 0 {
+				width = height * 4 / 3
+			}
+		}
+		if cfg.cmdWindow {
+			fullscreen = false
+		} else if cfg.cmdFullscreen {
+			fullscreen = true
+		}
+		if fullscreen && (cfg.cmdWidth >= 0 || cfg.cmdHeight >= 0) {
+			desktopFS = false
+		}
+	}
+
+	if !validDisplayModeWithDesktop(width, height, fullscreen, desktopFS) {
+		width = cfg.cvarWidth
+		height = cfg.cvarHeight
+		fullscreen = cfg.cvarFullscreen
+		desktopFS = cfg.cvarDesktopFS
+	}
+	if !validDisplayModeWithDesktop(width, height, fullscreen, desktopFS) {
+		width = 640
+		height = 480
+		fullscreen = false
+		desktopFS = false
+	}
+
+	return resolvedVideoMode{
+		width:             width,
+		height:            height,
+		fullscreen:        fullscreen,
+		desktopFullscreen: desktopFS,
+		fsaa:              fsaa,
+	}
+}
+
 func videoInit() (retErr error) {
 	w, err := newVideoWindow()
 	if err != nil {
@@ -538,47 +622,24 @@ func videoInit() (retErr error) {
 	readEarlyVideoCvars()
 
 	updateAvailableDisplayModes()
-	width := int32(cvars.VideoWidth.Value())
-	height := int32(cvars.VideoHeight.Value())
-	fullscreen := cvars.VideoFullscreen.Bool()
+	resolved := resolveInitVideoMode(initVideoConfig{
+		desktop:        mode,
+		cvarWidth:      int32(cvars.VideoWidth.Value()),
+		cvarHeight:     int32(cvars.VideoHeight.Value()),
+		cvarFullscreen: cvars.VideoFullscreen.Bool(),
+		cvarDesktopFS:  cvars.VideoDesktopFullscreen.Bool(),
+		cvarFsaa:       int(cvars.VideoFsaa.Value()),
+		cmdCurrent:     cmdl.Current(),
+		cmdWidth:       cmdl.Width(),
+		cmdHeight:      cmdl.Height(),
+		cmdWindow:      cmdl.Window(),
+		cmdFullscreen:  cmdl.Fullscreen(),
+		cmdFsaa:        cmdl.Fsaa(),
+	})
+	cvars.VideoDesktopFullscreen.SetByString(b2s(resolved.desktopFullscreen))
+	cvars.VideoFsaa.SetByString(strconv.Itoa(resolved.fsaa))
 
-	if cmdl.Current() {
-		width = mode.Width
-		height = mode.Height
-		fullscreen = true
-	} else {
-		clWidth := cmdl.Width()
-		clHeight := cmdl.Height()
-		if clWidth >= 0 {
-			width = int32(clWidth)
-			if clHeight < 0 {
-				height = width * 3 / 4
-			}
-		}
-		if clHeight >= 0 {
-			height = int32(clHeight)
-			if clWidth < 0 {
-				width = height * 4 / 3
-			}
-		}
-		if cmdl.Window() {
-			fullscreen = false
-		} else if cmdl.Fullscreen() {
-			fullscreen = true
-		}
-	}
-	if !validDisplayMode(width, height, fullscreen) {
-		width = int32(cvars.VideoWidth.Value())
-		height = int32(cvars.VideoHeight.Value())
-		fullscreen = cvars.VideoFullscreen.Bool()
-	}
-	if !validDisplayMode(width, height, fullscreen) {
-		width = 640
-		height = 480
-		fullscreen = false
-	}
-
-	if err := videoSetMode(width, height, fullscreen); err != nil {
+	if err := videoSetMode(resolved.width, resolved.height, resolved.fullscreen); err != nil {
 		return err
 	}
 	videoInitialized = true

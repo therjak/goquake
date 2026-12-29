@@ -628,3 +628,111 @@ func TestVidRestartFailsWithoutWindow(t *testing.T) {
 		t.Fatalf("vidRestart() = (%v, %v), want (false, non-nil error)", applied, err)
 	}
 }
+
+func TestResolveInitVideoMode(t *testing.T) {
+	origModes := availableDisplayModes
+	t.Cleanup(func() {
+		availableDisplayModes = origModes
+	})
+	availableDisplayModes = []DisplayMode{
+		{Width: 1920, Height: 1080},
+		{Width: 1280, Height: 720},
+		{Width: 800, Height: 600},
+	}
+
+	baseCfg := func() initVideoConfig {
+		return initVideoConfig{
+			desktop:        DisplayMode{Width: 1920, Height: 1080},
+			cvarWidth:      800,
+			cvarHeight:     600,
+			cvarFullscreen: false,
+			cvarDesktopFS:  false,
+			cvarFsaa:       0,
+			cmdWidth:       -1,
+			cmdHeight:      -1,
+			cmdFsaa:        -1,
+		}
+	}
+
+	tests := []struct {
+		name  string
+		setup func(*initVideoConfig)
+		want  resolvedVideoMode
+	}{
+		{
+			name: "cmd fsaa overrides cvar fsaa",
+			setup: func(c *initVideoConfig) {
+				c.cvarFsaa = 2
+				c.cmdFsaa = 8
+			},
+			want: resolvedVideoMode{width: 800, height: 600, fullscreen: false, desktopFullscreen: false, fsaa: 8},
+		},
+		{
+			name: "cmd fsaa zero disables cvar fsaa",
+			setup: func(c *initVideoConfig) {
+				c.cvarFsaa = 4
+				c.cmdFsaa = 0
+			},
+			want: resolvedVideoMode{width: 800, height: 600, fullscreen: false, desktopFullscreen: false, fsaa: 0},
+		},
+		{
+			name: "negative cvar fsaa clamped to zero",
+			setup: func(c *initVideoConfig) {
+				c.cvarFsaa = -2
+			},
+			want: resolvedVideoMode{width: 800, height: 600, fullscreen: false, desktopFullscreen: false, fsaa: 0},
+		},
+		{
+			name: "explicit fullscreen dimensions disable desktop fullscreen",
+			setup: func(c *initVideoConfig) {
+				c.cvarDesktopFS = true
+				c.cmdWidth = 1280
+				c.cmdHeight = 720
+				c.cmdFullscreen = true
+			},
+			want: resolvedVideoMode{width: 1280, height: 720, fullscreen: true, desktopFullscreen: false, fsaa: 0},
+		},
+		{
+			name: "invalid explicit fullscreen dimensions fall back to cvar desktop fullscreen",
+			setup: func(c *initVideoConfig) {
+				c.cvarWidth = 1024
+				c.cvarHeight = 768
+				c.cvarFullscreen = true
+				c.cvarDesktopFS = true
+				c.cmdWidth = 1000
+				c.cmdHeight = 700
+				c.cmdFullscreen = true
+			},
+			want: resolvedVideoMode{width: 1024, height: 768, fullscreen: true, desktopFullscreen: true, fsaa: 0},
+		},
+		{
+			name: "explicit windowed dimensions preserve desktop fullscreen preference",
+			setup: func(c *initVideoConfig) {
+				c.cvarDesktopFS = true
+				c.cmdWidth = 1024
+				c.cmdHeight = 768
+				c.cmdWindow = true
+			},
+			want: resolvedVideoMode{width: 1024, height: 768, fullscreen: false, desktopFullscreen: true, fsaa: 0},
+		},
+		{
+			name: "fullscreen flag without dimensions preserves desktop fullscreen",
+			setup: func(c *initVideoConfig) {
+				c.cvarDesktopFS = true
+				c.cmdFullscreen = true
+			},
+			want: resolvedVideoMode{width: 800, height: 600, fullscreen: true, desktopFullscreen: true, fsaa: 0},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := baseCfg()
+			tc.setup(&cfg)
+			got := resolveInitVideoMode(cfg)
+			if got != tc.want {
+				t.Errorf("resolveInitVideoMode() = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
