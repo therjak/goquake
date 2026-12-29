@@ -185,6 +185,7 @@ func TestLoadValidation(t *testing.T) {
 		name   string
 		mutate func(*header)
 	}{
+		{"wrong magic", func(h *header) { h.Name = [4]byte{'I', 'D', 'P', 'O'} }},
 		{"zero max width", func(h *header) { h.MaxWidth = 0 }},
 		{"negative max width", func(h *header) { h.MaxWidth = -8 }},
 		{"zero max height", func(h *header) { h.MaxHeight = 0 }},
