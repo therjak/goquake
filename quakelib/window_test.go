@@ -132,6 +132,47 @@ func TestReadEarlyVideoCvarsPrecedence(t *testing.T) {
 	}
 }
 
+func TestAddModeDeduplicatesExactMatchesOnly(t *testing.T) {
+	prev := append([]DisplayMode(nil), availableDisplayModes...)
+	t.Cleanup(func() {
+		availableDisplayModes = prev
+	})
+	availableDisplayModes = nil
+
+	inputs := []DisplayMode{
+		{1920, 1200},
+		{1920, 1200}, // duplicate (e.g. different refresh rate)
+		{1920, 1080}, // same width, different height
+		{1440, 900},
+		{1280, 1024},
+		{1280, 960},  // same width, different height
+		{1280, 720},  // same width, different height
+		{1280, 720},  // duplicate
+		{960, 720},   // different width, same height
+	}
+	for _, m := range inputs {
+		addMode(m.Width, m.Height)
+	}
+
+	want := []DisplayMode{
+		{1920, 1200},
+		{1920, 1080},
+		{1440, 900},
+		{1280, 1024},
+		{1280, 960},
+		{1280, 720},
+		{960, 720},
+	}
+	if len(availableDisplayModes) != len(want) {
+		t.Fatalf("len(availableDisplayModes) = %d, want %d (%v)", len(availableDisplayModes), len(want), availableDisplayModes)
+	}
+	for i := range want {
+		if availableDisplayModes[i] != want[i] {
+			t.Errorf("availableDisplayModes[%d] = %v, want %v", i, availableDisplayModes[i], want[i])
+		}
+	}
+}
+
 func TestCheckDisplayMode(t *testing.T) {
 	origModes := availableDisplayModes
 	origDesktopFS := cvars.VideoDesktopFullscreen.String()

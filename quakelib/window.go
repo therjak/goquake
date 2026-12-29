@@ -121,10 +121,9 @@ func addMode(w, h int32) {
 		return
 	}
 	last := availableDisplayModes[len(availableDisplayModes)-1]
-	if last.Width != w && last.Height != h {
+	if last.Width != w || last.Height != h {
 		appendMode(w, h)
 	}
-
 }
 
 func hasDisplayMode(width, height int32) bool {
