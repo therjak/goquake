@@ -201,12 +201,19 @@ func (q *Model) SkinFrame(skin int, t float64) int {
 	if skin < 0 || skin >= len(q.Textures) || len(q.Textures[skin]) <= 1 {
 		return 0
 	}
+	if math.IsNaN(t) || math.IsInf(t, 0) {
+		return 0
+	}
 	n := len(q.Textures[skin])
 	if skin < len(q.SkinIntervals) && len(q.SkinIntervals[skin]) == n {
 		intervals := q.SkinIntervals[skin]
 		fullInterval := float64(intervals[n-1])
 		if fullInterval > 0 && !math.IsNaN(fullInterval) && !math.IsInf(fullInterval, 0) {
-			target := t - math.Floor(t/fullInterval)*fullInterval
+			qVal := t / fullInterval
+			if math.IsNaN(qVal) || math.IsInf(qVal, 0) {
+				return 0
+			}
+			target := t - math.Floor(qVal)*fullInterval
 			for i, iv := range intervals {
 				if target < float64(iv) {
 					return i
@@ -215,9 +222,19 @@ func (q *Model) SkinFrame(skin int, t float64) int {
 			return n - 1
 		}
 	}
-	idx := int(t*10) % n
+	const fallbackInterval = 0.1
+	fullInterval := fallbackInterval * float64(n)
+	qVal := t / fullInterval
+	if math.IsNaN(qVal) || math.IsInf(qVal, 0) {
+		return 0
+	}
+	rem := t - math.Floor(qVal)*fullInterval
+	idx := int(rem / fallbackInterval)
 	if idx < 0 {
-		idx += n
+		return 0
+	}
+	if idx >= n {
+		return n - 1
 	}
 	return idx
 }
