@@ -32,7 +32,6 @@ func setupGLState() {
 	gl.ClearColor(0.15, 0.15, 0.15, 0)
 	gl.CullFace(gl.BACK)
 	gl.FrontFace(gl.CW)
-	gl.Enable(gl.TEXTURE_2D)
 	gl.PolygonMode(gl.FRONT_AND_BACK, gl.FILL)
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 	gl.DepthRange(0, 1)

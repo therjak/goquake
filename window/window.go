@@ -210,9 +210,25 @@ func SetMode(m Mode) error {
 			return fmt.Errorf("couldn't init gl: %w", err)
 		}
 		glh.SetContextActive(true)
-		gl.DebugMessageCallback(debugCb, unsafe.Pointer(nil))
+		if supportsGLDebug() {
+			gl.DebugMessageCallback(debugCb, unsafe.Pointer(nil))
+		}
 	}
 	return nil
+}
+
+func hasGLDebug(major, minor int32, hasKHRDebug bool) bool {
+	return major > 4 || (major == 4 && minor >= 3) || hasKHRDebug
+}
+
+func supportsGLDebug() bool {
+	var major, minor int32
+	gl.GetIntegerv(gl.MAJOR_VERSION, &major)
+	gl.GetIntegerv(gl.MINOR_VERSION, &minor)
+	if !hasGLDebug(major, minor, sdl.GLExtensionSupported("GL_KHR_debug")) {
+		return false
+	}
+	return sdl.GLGetProcAddress("glDebugMessageCallback") != nil
 }
 
 func debugCb(
@@ -224,7 +240,7 @@ func debugCb(
 	message string,
 	userParam unsafe.Pointer) {
 	if severity == gl.DEBUG_SEVERITY_HIGH {
-		log.Panicf("[GL_DEBUG] source %d gltype %d id %d severity %d length %d: %s", source, gltype, id, severity, length, message)
+		log.Printf("[GL_DEBUG] HIGH source %d gltype %d id %d severity %d length %d: %s", source, gltype, id, severity, length, message)
 	} else {
 		log.Printf("[GL_DEBUG] source %d gltype %d id %d severity %d length %d: %s", source, gltype, id, severity, length, message)
 	}

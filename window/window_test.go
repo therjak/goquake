@@ -125,3 +125,57 @@ func TestMinimizedFlags(t *testing.T) {
 		})
 	}
 }
+
+func TestHasGLDebug(t *testing.T) {
+	tests := []struct {
+		name        string
+		major       int32
+		minor       int32
+		hasKHRDebug bool
+		want        bool
+	}{
+		{
+			name:        "gl 3.3 without KHR_debug",
+			major:       3,
+			minor:       3,
+			hasKHRDebug: false,
+			want:        false,
+		},
+		{
+			name:        "gl 3.3 with KHR_debug",
+			major:       3,
+			minor:       3,
+			hasKHRDebug: true,
+			want:        true,
+		},
+		{
+			name:        "gl 4.2 without KHR_debug",
+			major:       4,
+			minor:       2,
+			hasKHRDebug: false,
+			want:        false,
+		},
+		{
+			name:        "gl 4.3 without KHR_debug",
+			major:       4,
+			minor:       3,
+			hasKHRDebug: false,
+			want:        true,
+		},
+		{
+			name:        "gl 4.6 without KHR_debug",
+			major:       4,
+			minor:       6,
+			hasKHRDebug: false,
+			want:        true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := hasGLDebug(tc.major, tc.minor, tc.hasKHRDebug); got != tc.want {
+				t.Errorf("hasGLDebug(%d, %d, %v) = %v, want %v", tc.major, tc.minor, tc.hasKHRDebug, got, tc.want)
+			}
+		})
+	}
+}
