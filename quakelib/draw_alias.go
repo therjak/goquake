@@ -289,6 +289,7 @@ func drawAliasFrame(m *mdl.Model, ld *lerpData, tx, fb *texture.Texture, e *Enti
 		blend = float32(ld.blend)
 	}
 	aliasDrawer.prog.Use()
+	aliasDrawer.vao.Bind()
 	m.VertexArrayBuffer.Bind()
 	m.VertexElementArrayBuffer.Bind()
 
