@@ -27,11 +27,13 @@ type qSpriteDrawer struct {
 	alpha      int32
 	fogDensity int32
 	fogColor   int32
-	vertices   [20]float32
+	vertices   *[20]float32
 }
 
 func NewSpriteDrawer() (*qSpriteDrawer, error) {
-	d := &qSpriteDrawer{}
+	d := &qSpriteDrawer{
+		vertices: new([20]float32),
+	}
 	elements := []uint32{
 		0, 1, 2,
 		2, 3, 0,
@@ -163,7 +165,7 @@ func (r *qRenderer) DrawSpriteModel(e *Entity, m *spr.Model) {
 	p4 := vec.FMA(e.Origin, frame.Down, sUp)
 	p4 = vec.FMA(p4, frame.Right, sRight)
 
-	spriteDrawer.vertices = [20]float32{
+	*spriteDrawer.vertices = [20]float32{
 		p2[0], p2[1], p2[2], 0, 0,
 		p3[0], p3[1], p3[2], 1, 0,
 		p4[0], p4[1], p4[2], 1, 1,
