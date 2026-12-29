@@ -431,7 +431,7 @@ type aliasmesh struct {
 }
 
 func aNormal(f float32) byte {
-	return byte(int8(127 * f))
+	return byte(int8(math.Round(127 * float64(f))))
 }
 
 func (m *Model) setupBuffers(frames []frame, texCoords []textureCoord, triangles []triangle) {

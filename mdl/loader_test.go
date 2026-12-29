@@ -402,3 +402,22 @@ func TestModelPose(t *testing.T) {
 		t.Fatalf("empty.Pose(0, 1.0) = %d, want 0", got)
 	}
 }
+
+func TestANormalRounding(t *testing.T) {
+	cases := []struct {
+		in   float32
+		want int8
+	}{
+		{0, 0},
+		{1, 127},
+		{-1, -127},
+		{0.850651, 108},  // 108.032 -> 108
+		{-0.525731, -67}, // -66.768 -> -67 (previously truncated to -66)
+		{0.525731, 67},   // 66.768 -> 67 (previously truncated to 66)
+	}
+	for _, tc := range cases {
+		if got := int8(aNormal(tc.in)); got != tc.want {
+			t.Fatalf("aNormal(%v) = %d, want %d", tc.in, got, tc.want)
+		}
+	}
+}
