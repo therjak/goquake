@@ -292,3 +292,31 @@ func TestReadFrameGroupInvalid(t *testing.T) {
 		}
 	})
 }
+
+func TestLoadSkipRenderData(t *testing.T) {
+	var buf bytes.Buffer
+	h := header{
+		Name:       [4]byte{'I', 'D', 'S', 'P'},
+		Version:    spriteVersion,
+		Typ:        int32(SPR_ORIENTED),
+		MaxWidth:   32,
+		MaxHeight:  16,
+		FrameCount: 3,
+		SyncType:   ST_RAND,
+	}
+	_ = binary.Write(&buf, binary.LittleEndian, h)
+
+	mod, err := loadWithOptions("meta.spr", &buf, qm.LoadOptions{SkipRenderData: true})
+	if err != nil {
+		t.Fatalf("loadWithOptions failed: %v", err)
+	}
+	if mod.Mins() != [3]float32{-16, -16, -8} || mod.Maxs() != [3]float32{16, 16, 8} {
+		t.Fatalf("bounds = (%v, %v), want ([-16 -16 -8], [16 16 8])", mod.Mins(), mod.Maxs())
+	}
+	if mod.FrameCount != 3 || mod.SyncType != ST_RAND || mod.Data.Type != SPR_ORIENTED {
+		t.Fatalf("metadata mismatch: frames=%d sync=%d type=%d", mod.FrameCount, mod.SyncType, mod.Data.Type)
+	}
+	if len(mod.Data.Frames) != 0 {
+		t.Fatalf("expected no frames loaded, got %d", len(mod.Data.Frames))
+	}
+}

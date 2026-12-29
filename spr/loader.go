@@ -47,8 +47,8 @@ func (q *Model) Flags() int {
 	return 0
 }
 
-func loadM(name string, file filesystem.File, _ qm.LoadOptions) ([]qm.Model, error) {
-	mod, err := load(name, file)
+func loadM(name string, file filesystem.File, opts qm.LoadOptions) ([]qm.Model, error) {
+	mod, err := loadWithOptions(name, file, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -106,6 +106,10 @@ const (
 )
 
 func load(name string, buf io.Reader) (*Model, error) {
+	return loadWithOptions(name, buf, qm.LoadOptions{})
+}
+
+func loadWithOptions(name string, buf io.Reader, opts qm.LoadOptions) (*Model, error) {
 	mod := &Model{
 		name: name,
 	}
@@ -148,6 +152,9 @@ func load(name string, buf io.Reader) (*Model, error) {
 	sprite.Type = SpriteType(h.Typ)
 	sprite.MaxWidth = h.MaxWidth
 	sprite.MaxHeight = h.MaxHeight
+	if opts.SkipRenderData {
+		return mod, nil
+	}
 	sprite.Frames = make([]*RawFrame, 0, mod.FrameCount)
 
 	for i := 0; i < mod.FrameCount; i++ {
