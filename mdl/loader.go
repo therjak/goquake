@@ -54,9 +54,10 @@ type Model struct {
 
 	textureCoords []TextureCoord
 
-	Textures   [][]*texture.Texture
-	FBTextures [][]*texture.Texture
-	Frames     []Frame
+	Textures      [][]*texture.Texture
+	FBTextures    [][]*texture.Texture
+	SkinIntervals [][]float32
+	Frames        []Frame
 	triangles  []Triangle
 	Radius     float32
 	YawRadius  float32
@@ -82,9 +83,11 @@ type TextureCoord struct {
 }
 
 const (
-	MaxAliasVerts  = 2000
-	MaxAliasFrames = 256
-	MaxAliasTris   = 2048
+	MaxAliasVerts      = 2000
+	MaxAliasFrames     = 256
+	MaxAliasTris       = 2048
+	MaxAliasSkins      = 32
+	MaxAliasGroupSkins = 256
 )
 
 func (q *Model) Mins() vec.Vec3 {
@@ -122,6 +125,51 @@ func fullBright(data []byte) bool {
 		}
 	}
 	return false
+}
+
+func loadSkin(name string, width, height int32, buf io.Reader) (*texture.Texture, *texture.Texture, error) {
+	// TODO: FloodFillSkin
+	data := make([]byte, int64(width)*int64(height))
+	if _, err := io.ReadFull(buf, data); err != nil {
+		return nil, nil, err
+	}
+	if fullBright(data) {
+		fbtn := name + "_glow"
+		fbtf := texture.TexPrefPad | texture.TexPrefFullBright
+		tf := texture.TexPrefPad | texture.TexPrefNoBright
+		t := texture.NewTexture(width, height, tf, name, texture.ColorTypeIndexed, data)
+		fbt := texture.NewTexture(width, height, fbtf, fbtn, texture.ColorTypeIndexed, data)
+		return t, fbt, nil
+	}
+	tf := texture.TexPrefPad
+	t := texture.NewTexture(width, height, tf, name, texture.ColorTypeIndexed, data)
+	return t, nil, nil
+}
+
+// SkinFrame returns the index within Textures[skin] active at time t.
+func (q *Model) SkinFrame(skin int, t float64) int {
+	if skin < 0 || skin >= len(q.Textures) || len(q.Textures[skin]) <= 1 {
+		return 0
+	}
+	n := len(q.Textures[skin])
+	if skin < len(q.SkinIntervals) && len(q.SkinIntervals[skin]) == n {
+		intervals := q.SkinIntervals[skin]
+		fullInterval := float64(intervals[n-1])
+		if fullInterval > 0 && !math.IsNaN(fullInterval) && !math.IsInf(fullInterval, 0) {
+			target := t - math.Floor(t/fullInterval)*fullInterval
+			for i, iv := range intervals {
+				if target < float64(iv) {
+					return i
+				}
+			}
+			return n - 1
+		}
+	}
+	idx := int(t*10) % n
+	if idx < 0 {
+		idx += n
+	}
+	return idx
 }
 
 type Frame struct {
@@ -187,7 +235,7 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 	if h.FrameCount < 1 || h.FrameCount > MaxAliasFrames {
 		return nil, fmt.Errorf("model %s has invalid # of frames: %d", name, h.FrameCount)
 	}
-	if h.SkinCount < 1 || h.SkinCount > 32 {
+	if h.SkinCount < 1 || h.SkinCount > MaxAliasSkins {
 		return nil, fmt.Errorf("model %s has invalid # of skins: %d", name, h.SkinCount)
 	}
 	mod.SkinCount = int(h.SkinCount)
@@ -199,7 +247,6 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 	mod.SyncType = int(h.SyncType)
 	mod.flags = (int(h.Flags & 0xff))
 
-	skinSize := int64(h.SkinWidth) * int64(h.SkinHeight)
 	for i := int32(0); i < h.SkinCount; i++ { // See Mod_LoadAllSkins
 		skinType := int32(0)
 		err := binary.Read(buf, binary.LittleEndian, &skinType)
@@ -207,45 +254,53 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 			return nil, err
 		}
 		if skinType == ALIAS_SKIN_SINGLE {
-			// TODO: FloodFillSkin
 			tn := fmt.Sprintf("%s:frame%d", name, i)
-			data := make([]byte, skinSize)
-			if _, err := io.ReadFull(buf, data); err != nil {
+			t, fbt, err := loadSkin(tn, h.SkinWidth, h.SkinHeight, buf)
+			if err != nil {
 				return nil, err
 			}
-			if fullBright(data) {
-				fbtn := fmt.Sprintf("%s:frame%d_glow", name, i)
-				fbtf := texture.TexPrefPad | texture.TexPrefFullBright
-				tf := texture.TexPrefPad | texture.TexPrefNoBright
-				t := texture.NewTexture(h.SkinWidth, h.SkinHeight, tf, tn, texture.ColorTypeIndexed, data)
-				fbt := texture.NewTexture(h.SkinWidth, h.SkinHeight, fbtf, fbtn, texture.ColorTypeIndexed, data)
-				mod.Textures = append(mod.Textures, []*texture.Texture{t})
+			mod.Textures = append(mod.Textures, []*texture.Texture{t})
+			if fbt != nil {
 				mod.FBTextures = append(mod.FBTextures, []*texture.Texture{fbt})
 			} else {
-				tf := texture.TexPrefPad
-				t := texture.NewTexture(h.SkinWidth, h.SkinHeight, tf, tn, texture.ColorTypeIndexed, data)
-				mod.Textures = append(mod.Textures, []*texture.Texture{t})
 				mod.FBTextures = append(mod.FBTextures, []*texture.Texture{})
 			}
+			mod.SkinIntervals = append(mod.SkinIntervals, nil)
 		} else {
-			slog.Warn("TODO: ALIAS_SKIN_GROUP")
 			skinCount := int32(1)
 			err = binary.Read(buf, binary.LittleEndian, &skinCount)
 			if err != nil {
 				return nil, err
 			}
-			if skinCount < 1 {
+			if skinCount < 1 || skinCount > MaxAliasGroupSkins {
 				return nil, fmt.Errorf("model %s has invalid # of group skins: %d", name, skinCount)
 			}
-			// TODO: shouldn't we do something with this data?
 			skinInterval := make([]float32, skinCount)
 			if err := binary.Read(buf, binary.LittleEndian, &skinInterval); err != nil {
 				return nil, err
 			}
-			// TODO: actually read the groupskins instead of just skipping them
-			if _, err := buf.Seek(skinSize*int64(skinCount), io.SeekCurrent); err != nil {
-				return nil, err
+			skins := make([]*texture.Texture, skinCount)
+			fbSkins := make([]*texture.Texture, skinCount)
+			hasFB := false
+			for j := int32(0); j < skinCount; j++ {
+				tn := fmt.Sprintf("%s:frame%d_%d", name, i, j)
+				t, fbt, err := loadSkin(tn, h.SkinWidth, h.SkinHeight, buf)
+				if err != nil {
+					return nil, err
+				}
+				skins[j] = t
+				fbSkins[j] = fbt
+				if fbt != nil {
+					hasFB = true
+				}
 			}
+			mod.Textures = append(mod.Textures, skins)
+			if hasFB {
+				mod.FBTextures = append(mod.FBTextures, fbSkins)
+			} else {
+				mod.FBTextures = append(mod.FBTextures, []*texture.Texture{})
+			}
+			mod.SkinIntervals = append(mod.SkinIntervals, skinInterval)
 		}
 	}
 

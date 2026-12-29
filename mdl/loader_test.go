@@ -16,16 +16,18 @@ import (
 var _ qm.Model = (*Model)(nil)
 
 type testMDL struct {
-	hdr         header
-	skinType    int32
-	skinCount   int32
-	skinData    []byte
-	st          []skinVertex
-	tris        []triangle
-	frameType   int32
-	groupFrames int32
-	intervals   []float32
-	verts       []frameVertex
+	hdr           header
+	skinType      int32
+	skinCount     int32
+	skinIntervals []float32
+	skinData      []byte
+	groupSkins    [][]byte
+	st            []skinVertex
+	tris          []triangle
+	frameType     int32
+	groupFrames   int32
+	intervals     []float32
+	verts         []frameVertex
 }
 
 func validTestMDL() testMDL {
@@ -77,10 +79,17 @@ func (m testMDL) encode(t *testing.T) *bytes.Reader {
 		} else {
 			mustWrite(m.skinCount)
 			if m.skinCount > 0 {
-				intervals := make([]float32, m.skinCount)
+				intervals := m.skinIntervals
+				if len(intervals) == 0 {
+					intervals = make([]float32, m.skinCount)
+				}
 				mustWrite(intervals)
 				for j := int32(0); j < m.skinCount; j++ {
-					buf.Write(m.skinData)
+					if int(j) < len(m.groupSkins) {
+						buf.Write(m.groupSkins[j])
+					} else {
+						buf.Write(m.skinData)
+					}
 				}
 			}
 		}
@@ -135,6 +144,7 @@ func TestLoadValidation(t *testing.T) {
 		{"too many frames", func(m *testMDL) { m.hdr.FrameCount = MaxAliasFrames + 1 }},
 		{"skin group zero skins", func(m *testMDL) { m.skinType = ALIAS_SKIN_GROUP; m.skinCount = 0 }},
 		{"skin group negative skins", func(m *testMDL) { m.skinType = ALIAS_SKIN_GROUP; m.skinCount = -2 }},
+		{"skin group too many skins", func(m *testMDL) { m.skinType = ALIAS_SKIN_GROUP; m.skinCount = MaxAliasGroupSkins + 1 }},
 		{"triangle vertex negative", func(m *testMDL) { m.tris[0].Vertices[1] = -1 }},
 		{"triangle vertex out of bounds", func(m *testMDL) { m.tris[0].Vertices[2] = 3 }},
 		{"frame group zero frames", func(m *testMDL) { m.frameType = ALIAS_GROUP; m.groupFrames = 0 }},
@@ -197,19 +207,6 @@ func (o *oneByteReadSeeker) Seek(offset int64, whence int) (int64, error) {
 	return o.r.Seek(offset, whence)
 }
 
-type errSeekReadSeeker struct {
-	r   io.ReadSeeker
-	err error
-}
-
-func (e *errSeekReadSeeker) Read(p []byte) (int, error) {
-	return e.r.Read(p)
-}
-
-func (e *errSeekReadSeeker) Seek(int64, int) (int64, error) {
-	return 0, e.err
-}
-
 func TestLoadReadAndSeekErrors(t *testing.T) {
 	t.Run("short reads on skin data succeed", func(t *testing.T) {
 		m := validTestMDL()
@@ -239,14 +236,99 @@ func TestLoadReadAndSeekErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("skin group seek error is returned", func(t *testing.T) {
+	t.Run("truncated group skin data fails", func(t *testing.T) {
+		m := validTestMDL()
+		var buf bytes.Buffer
+		_ = binary.Write(&buf, binary.LittleEndian, m.hdr)
+		_ = binary.Write(&buf, binary.LittleEndian, int32(ALIAS_SKIN_GROUP))
+		_ = binary.Write(&buf, binary.LittleEndian, int32(2))
+		_ = binary.Write(&buf, binary.LittleEndian, []float32{0.1, 0.2})
+		buf.Write([]byte{1, 2, 3, 4}) // first skin complete
+		buf.Write([]byte{5, 6})       // second skin truncated
+		if _, err := load("truncgroup.mdl", bytes.NewReader(buf.Bytes())); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("err = %v, want %v", err, io.ErrUnexpectedEOF)
+		}
+	})
+}
+
+func TestLoadSkinGroup(t *testing.T) {
+	t.Run("mixed fullbright group skins and intervals", func(t *testing.T) {
+		m := validTestMDL()
+		m.skinType = ALIAS_SKIN_GROUP
+		m.skinCount = 3
+		m.skinIntervals = []float32{0.1, 0.3, 0.6}
+		m.groupSkins = [][]byte{
+			{1, 2, 3, 4},       // no fullbright
+			{1, 240, 3, 4},     // has fullbright (>223)
+			{10, 20, 30, 40},   // no fullbright
+		}
+		mod, err := load("skingroup.mdl", m.encode(t))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(mod.Textures) != 1 || len(mod.Textures[0]) != 3 {
+			t.Fatalf("got %d skin sets / %d group skins, want 1 / 3", len(mod.Textures), len(mod.Textures[0]))
+		}
+		for i, want := range m.groupSkins {
+			if got := mod.Textures[0][i].Data; !bytes.Equal(got, want) {
+				t.Fatalf("skin %d data = %v, want %v", i, got, want)
+			}
+		}
+		if len(mod.FBTextures) != 1 || len(mod.FBTextures[0]) != 3 {
+			t.Fatalf("got %d fb sets / %d fb skins, want 1 / 3", len(mod.FBTextures), len(mod.FBTextures[0]))
+		}
+		if mod.FBTextures[0][0] != nil || mod.FBTextures[0][1] == nil || mod.FBTextures[0][2] != nil {
+			t.Fatalf("unexpected FBTextures: %v", mod.FBTextures[0])
+		}
+
+		frameCases := []struct {
+			t    float64
+			want int
+		}{
+			{0.0, 0},
+			{0.05, 0},
+			{0.15, 1},
+			{0.35, 2},
+			{0.65, 0}, // wraps around fullInterval=0.6 -> 0.05
+			{0.80, 1}, // wraps around -> 0.20
+			{-0.1, 2}, // negative time wraps to 0.5 -> frame 2
+		}
+		for _, fc := range frameCases {
+			if got := mod.SkinFrame(0, fc.t); got != fc.want {
+				t.Fatalf("SkinFrame(0, %v) = %d, want %d", fc.t, got, fc.want)
+			}
+		}
+	})
+
+	t.Run("non-fullbright group leaves FBTextures empty", func(t *testing.T) {
 		m := validTestMDL()
 		m.skinType = ALIAS_SKIN_GROUP
 		m.skinCount = 2
-		seekErr := errors.New("seek failed")
-		_, err := load("seekerr.mdl", &errSeekReadSeeker{r: m.encode(t), err: seekErr})
-		if !errors.Is(err, seekErr) {
-			t.Fatalf("err = %v, want %v", err, seekErr)
+		m.skinIntervals = []float32{0.1, 0.2}
+		m.groupSkins = [][]byte{{1, 2, 3, 4}, {5, 6, 7, 8}}
+		mod, err := load("nofb.mdl", m.encode(t))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(mod.FBTextures) != 1 || len(mod.FBTextures[0]) != 0 {
+			t.Fatalf("expected empty FBTextures[0], got %v", mod.FBTextures)
+		}
+	})
+
+	t.Run("invalid skin intervals fall back to 10Hz", func(t *testing.T) {
+		m := validTestMDL()
+		m.skinType = ALIAS_SKIN_GROUP
+		m.skinCount = 2
+		m.skinIntervals = []float32{0, 0}
+		mod, err := load("zeroiv.mdl", m.encode(t))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := mod.SkinFrame(0, 0.0); got != 0 {
+			t.Fatalf("SkinFrame(0, 0.0) = %d, want 0", got)
+		}
+		if got := mod.SkinFrame(0, 0.15); got != 1 {
+			t.Fatalf("SkinFrame(0, 0.15) = %d, want 1", got)
 		}
 	})
 }

@@ -237,12 +237,12 @@ func (r *qRenderer) DrawAliasModel(e *Entity, model *mdl.Model) {
 		skin = 0
 	}
 	var fb *texture.Texture
-	anim := int(cl.time * 10)
+	skinFrame := model.SkinFrame(skin, cl.time)
 	t := model.Textures[skin]
 	fbt := model.FBTextures[skin]
-	tx := t[anim%len(t)]
-	if len(fbt) > 0 && cvars.GlFullBrights.Bool() {
-		fb = fbt[anim%len(fbt)]
+	tx := t[skinFrame]
+	if skinFrame < len(fbt) && cvars.GlFullBrights.Bool() {
+		fb = fbt[skinFrame]
 	}
 
 	top := 0
