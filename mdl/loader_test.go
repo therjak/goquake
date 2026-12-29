@@ -136,6 +136,12 @@ func TestLoadValidation(t *testing.T) {
 		mutate func(*testMDL)
 	}{
 		{"wrong magic", func(m *testMDL) { m.hdr.ID = 0x12345678 }},
+		{"NaN scale", func(m *testMDL) { m.hdr.Scale[0] = float32(math.NaN()) }},
+		{"+Inf scale", func(m *testMDL) { m.hdr.Scale[1] = float32(math.Inf(1)) }},
+		{"-Inf scale", func(m *testMDL) { m.hdr.Scale[2] = float32(math.Inf(-1)) }},
+		{"NaN translate", func(m *testMDL) { m.hdr.Translate[0] = float32(math.NaN()) }},
+		{"+Inf translate", func(m *testMDL) { m.hdr.Translate[1] = float32(math.Inf(1)) }},
+		{"-Inf translate", func(m *testMDL) { m.hdr.Translate[2] = float32(math.Inf(-1)) }},
 		{"zero skin width", func(m *testMDL) { m.hdr.SkinWidth = 0 }},
 		{"negative skin width", func(m *testMDL) { m.hdr.SkinWidth = -4 }},
 		{"zero skin height", func(m *testMDL) { m.hdr.SkinHeight = 0 }},
