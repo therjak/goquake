@@ -516,3 +516,69 @@ func TestFloodFillSkin(t *testing.T) {
 		}
 	})
 }
+
+func TestSetupBuffersSeamSplitting(t *testing.T) {
+	m := validTestMDL()
+	m.hdr.SkinWidth = 4
+	m.hdr.SkinHeight = 4
+	m.hdr.VerticeCount = 4
+	m.hdr.TriangleCount = 3
+	m.skinData = make([]byte, 16)
+	m.st = []skinVertex{
+		{OnSeam: 0, S: 0, T: 0},
+		{OnSeam: 0x20, S: 1, T: 0}, // seam vertex
+		{OnSeam: 0, S: 0, T: 1},
+		{OnSeam: 0, S: 2, T: 2},
+	}
+	m.tris = []triangle{
+		{FacesFront: 1, Vertices: [3]int32{0, 1, 2}}, // front: 0->0, 1(front)->1, 2->2
+		{FacesFront: 0, Vertices: [3]int32{1, 2, 3}}, // back: 1(back)->3, 2->2 (reused), 3->4
+		{FacesFront: 0, Vertices: [3]int32{1, 3, 0}}, // back: 1(back)->3 (reused), 3->4 (reused), 0->0 (reused)
+	}
+	m.verts = []frameVertex{
+		{PackedPosition: [3]byte{0, 0, 0}, LightNormalIndex: 0},
+		{PackedPosition: [3]byte{1, 0, 0}, LightNormalIndex: 1},
+		{PackedPosition: [3]byte{0, 1, 0}, LightNormalIndex: 2},
+		{PackedPosition: [3]byte{1, 1, 0}, LightNormalIndex: 3},
+	}
+
+	mod, err := load("seam.mdl", m.encode(t))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	wantIndices := []uint16{0, 1, 2, 3, 2, 4, 3, 4, 0}
+	if mod.IndiceCount != len(wantIndices) {
+		t.Fatalf("IndiceCount = %d, want %d", mod.IndiceCount, len(wantIndices))
+	}
+	for i, want := range wantIndices {
+		if got := mod.vertexElementArrayBufferData[i]; got != want {
+			t.Fatalf("indices[%d] = %d, want %d (all: %v)", i, got, want, mod.vertexElementArrayBufferData)
+		}
+	}
+	if mod.VerticeCount != 5 {
+		t.Fatalf("VerticeCount = %d, want 5", mod.VerticeCount)
+	}
+	if mod.STOffset != 5*8 {
+		t.Fatalf("STOffset = %d, want %d", mod.STOffset, 5*8)
+	}
+
+	readST := func(vertIdx int) (float32, float32) {
+		off := mod.STOffset + vertIdx*8
+		s := math.Float32frombits(binary.NativeEndian.Uint32(mod.vertexArrayBufferData[off : off+4]))
+		tv := math.Float32frombits(binary.NativeEndian.Uint32(mod.vertexArrayBufferData[off+4 : off+8]))
+		return s, tv
+	}
+
+	sFront, tFront := readST(1)
+	sBack, tBack := readST(3)
+	wantSFront := (float32(1) + 0.5) / 4
+	wantSBack := wantSFront + 0.5
+	wantT := (float32(0) + 0.5) / 4
+	if sFront != wantSFront || tFront != wantT {
+		t.Fatalf("front seam ST = (%v, %v), want (%v, %v)", sFront, tFront, wantSFront, wantT)
+	}
+	if sBack != wantSBack || tBack != wantT {
+		t.Fatalf("back seam ST = (%v, %v), want (%v, %v)", sBack, tBack, wantSBack, wantT)
+	}
+}

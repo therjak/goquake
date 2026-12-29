@@ -509,27 +509,29 @@ func aNormal(f float32) byte {
 func (m *Model) setupBuffers(frames []frame, texCoords []textureCoord, triangles []triangle) {
 	maxVerts := len(triangles) * 3
 	indices := make([]uint16, 0, maxVerts)
-	desc := make([]aliasmesh, 0, maxVerts)
+	desc := make([]aliasmesh, 0, min(maxVerts, len(texCoords)*2))
+	// Each original vertex can produce at most two mesh vertices: unmodified
+	// (slot 0) and back-side seam-shifted (slot 1). Entries store index+1 so
+	// 0 means unassigned.
+	lookup := make([][2]uint32, len(texCoords))
 
 	for i := range triangles {
 		t := &triangles[i]
 		for j := range 3 {
 			idx := uint16(t.Vertices[j])
 			tcoord := texCoords[idx]
+			seam := 0
 			// Check for back side
 			if t.FacesFront == 0 && tcoord.onSeam {
 				tcoord.s += 0.5
+				seam = 1
 			}
 
-			var v int
-			for v = 0; v < len(desc); v++ {
-				d := &desc[v]
-				if d.vertindex == idx && d.s == tcoord.s && d.t == tcoord.t {
-					indices = append(indices, uint16(v))
-					break
-				}
-			}
-			if v == len(desc) {
+			if v := lookup[idx][seam]; v != 0 {
+				indices = append(indices, uint16(v-1))
+			} else {
+				v = uint32(len(desc))
+				lookup[idx][seam] = v + 1
 				indices = append(indices, uint16(v))
 				desc = append(desc, aliasmesh{
 					vertindex: idx,
