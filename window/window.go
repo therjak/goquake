@@ -3,6 +3,7 @@
 package window
 
 import (
+	"fmt"
 	"log"
 	"unsafe"
 
@@ -54,6 +55,16 @@ func InitIcon() {
 	bmp.SetColorKey(true, ck)
 	window.SetIcon(bmp)
 	bmp.Free()
+}
+
+func fullscreenFlags(fullscreen, desktopFullscreen bool) uint32 {
+	if !fullscreen {
+		return 0
+	}
+	if desktopFullscreen {
+		return sdl.WINDOW_FULLSCREEN_DESKTOP
+	}
+	return sdl.WINDOW_FULLSCREEN
 }
 
 func isFullscreen(flags uint32) bool {
@@ -117,7 +128,31 @@ type Mode struct {
 	DesktopFullscreen bool
 }
 
-func SetMode(m Mode) {
+func createWindow(width, height int32, flags uint32) (*sdl.Window, error) {
+	w, err := sdl.CreateWindow("GoQuake", sdl.WINDOWPOS_UNDEFINED, sdl.WINDOWPOS_UNDEFINED, width, height, flags)
+	if err == nil {
+		return w, nil
+	}
+	sdl.GLSetAttribute(sdl.GL_MULTISAMPLEBUFFERS, 0)
+	sdl.GLSetAttribute(sdl.GL_MULTISAMPLESAMPLES, 0)
+	w, err = sdl.CreateWindow("GoQuake", sdl.WINDOWPOS_UNDEFINED, sdl.WINDOWPOS_UNDEFINED, width, height, flags)
+	if err == nil {
+		return w, nil
+	}
+	sdl.GLSetAttribute(sdl.GL_DEPTH_SIZE, 16)
+	w, err = sdl.CreateWindow("GoQuake", sdl.WINDOWPOS_UNDEFINED, sdl.WINDOWPOS_UNDEFINED, width, height, flags)
+	if err == nil {
+		return w, nil
+	}
+	sdl.GLSetAttribute(sdl.GL_STENCIL_SIZE, 0)
+	w, err = sdl.CreateWindow("GoQuake", sdl.WINDOWPOS_UNDEFINED, sdl.WINDOWPOS_UNDEFINED, width, height, flags)
+	if err == nil {
+		return w, nil
+	}
+	return nil, err
+}
+
+func SetMode(m Mode) error {
 	sdl.GLSetAttribute(sdl.GL_DEPTH_SIZE, 24)
 	sdl.GLSetAttribute(sdl.GL_STENCIL_SIZE, 8)
 
@@ -137,49 +172,24 @@ func SetMode(m Mode) {
 		sdl.GLSetAttribute(sdl.GL_CONTEXT_MAJOR_VERSION, 3)
 		sdl.GLSetAttribute(sdl.GL_CONTEXT_MINOR_VERSION, 3)
 		sdl.GLSetAttribute(sdl.GL_CONTEXT_PROFILE_MASK, sdl.GL_CONTEXT_PROFILE_CORE)
-		window = func() *sdl.Window {
-			w, err := sdl.CreateWindow("GoQuake", sdl.WINDOWPOS_UNDEFINED, sdl.WINDOWPOS_UNDEFINED, m.Width, m.Height, flags)
-			if err == nil {
-				return w
-			}
-			sdl.GLSetAttribute(sdl.GL_MULTISAMPLEBUFFERS, 0)
-			sdl.GLSetAttribute(sdl.GL_MULTISAMPLESAMPLES, 0)
-			w, err = sdl.CreateWindow("GoQuake", sdl.WINDOWPOS_UNDEFINED, sdl.WINDOWPOS_UNDEFINED, m.Width, m.Height, flags)
-			if err == nil {
-				return w
-			}
-			sdl.GLSetAttribute(sdl.GL_DEPTH_SIZE, 16)
-			w, err = sdl.CreateWindow("GoQuake", sdl.WINDOWPOS_UNDEFINED, sdl.WINDOWPOS_UNDEFINED, m.Width, m.Height, flags)
-			if err == nil {
-				return w
-			}
-			sdl.GLSetAttribute(sdl.GL_STENCIL_SIZE, 0)
-			w, err = sdl.CreateWindow("GoQuake", sdl.WINDOWPOS_UNDEFINED, sdl.WINDOWPOS_UNDEFINED, m.Width, m.Height, flags)
-			if err == nil {
-				return w
-			}
-			log.Fatalf("Couldn't create window")
-			return nil
-		}()
+		var err error
+		window, err = createWindow(m.Width, m.Height, flags)
+		if err != nil {
+			return fmt.Errorf("couldn't create window: %w", err)
+		}
 	}
 	if Fullscreen() {
 		if err := window.SetFullscreen(0); err != nil {
-			log.Fatalf("Couln't set fullscreen state mode")
+			return fmt.Errorf("couldn't set fullscreen state mode: %w", err)
 		}
 	}
 	window.SetSize(m.Width, m.Height)
 	window.SetPosition(sdl.WINDOWPOS_CENTERED, sdl.WINDOWPOS_CENTERED)
 	window.SetDisplayMode(findDisplayMode(m.Width, m.Height))
 	window.SetBordered(!m.Borderless)
-	if m.Fullscreen {
-		flags := func() uint32 {
-			if m.DesktopFullscreen {
-				return sdl.WINDOW_FULLSCREEN_DESKTOP
-			}
-			return sdl.WINDOW_FULLSCREEN
-		}()
+	if flags := fullscreenFlags(m.Fullscreen, m.DesktopFullscreen); flags != 0 {
 		if err := window.SetFullscreen(flags); err != nil {
-			log.Fatalf("Couln't set fullscreen state mode: %v", err)
+			return fmt.Errorf("couldn't set fullscreen state mode: %w", err)
 		}
 	}
 
@@ -189,15 +199,16 @@ func SetMode(m Mode) {
 		var err error
 		context, err = window.GLCreateContext()
 		if err != nil {
-			log.Fatalf("Couln't create GL context: %v", err)
+			return fmt.Errorf("couldn't create GL context: %w", err)
 		}
 		// Initialize Glow
 		if err := gl.Init(); err != nil {
-			log.Fatalf("Couln't init gl: %v", err)
+			return fmt.Errorf("couldn't init gl: %w", err)
 		}
 		glh.SetContextActive(true)
 		gl.DebugMessageCallback(debugCb, unsafe.Pointer(nil))
 	}
+	return nil
 }
 
 func debugCb(

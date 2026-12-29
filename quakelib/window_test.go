@@ -131,3 +131,76 @@ func TestReadEarlyVideoCvarsPrecedence(t *testing.T) {
 		t.Errorf("vid_fsaa = %q, want %q", got, "4")
 	}
 }
+
+func TestCheckDisplayMode(t *testing.T) {
+	origModes := availableDisplayModes
+	origDesktopFS := cvars.VideoDesktopFullscreen.String()
+	t.Cleanup(func() {
+		availableDisplayModes = origModes
+		cvars.VideoDesktopFullscreen.SetByString(origDesktopFS)
+	})
+
+	availableDisplayModes = []DisplayMode{
+		{Width: 1920, Height: 1080},
+		{Width: 1280, Height: 720},
+	}
+
+	tests := []struct {
+		name              string
+		width             int32
+		height            int32
+		fullscreen        bool
+		desktopFullscreen string
+		want              bool
+	}{
+		{
+			name:              "valid windowed custom size",
+			width:             1000,
+			height:            700,
+			fullscreen:        false,
+			desktopFullscreen: "0",
+			want:              true,
+		},
+		{
+			name:              "too small windowed",
+			width:             300,
+			height:            200,
+			fullscreen:        false,
+			desktopFullscreen: "0",
+			want:              false,
+		},
+		{
+			name:              "valid exclusive fullscreen",
+			width:             1280,
+			height:            720,
+			fullscreen:        true,
+			desktopFullscreen: "0",
+			want:              true,
+		},
+		{
+			name:              "invalid exclusive fullscreen custom size",
+			width:             1000,
+			height:            700,
+			fullscreen:        true,
+			desktopFullscreen: "0",
+			want:              false,
+		},
+		{
+			name:              "desktop fullscreen allows custom size",
+			width:             1000,
+			height:            700,
+			fullscreen:        true,
+			desktopFullscreen: "1",
+			want:              true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cvars.VideoDesktopFullscreen.SetByString(tc.desktopFullscreen)
+			if got := checkDisplayMode(tc.width, tc.height, tc.fullscreen); got != tc.want {
+				t.Errorf("checkDisplayMode(%d, %d, %v) = %v, want %v", tc.width, tc.height, tc.fullscreen, got, tc.want)
+			}
+		})
+	}
+}

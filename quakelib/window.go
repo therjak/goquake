@@ -33,15 +33,20 @@ var (
 func videoSetMode(width, height int32, fullscreen bool) error {
 	temp := screen.disabled
 	screen.disabled = true
+	defer func() {
+		screen.disabled = temp
+	}()
 
-	window.SetMode(window.Mode{
+	if err := window.SetMode(window.Mode{
 		Width:             width,
 		Height:            height,
 		Fullscreen:        fullscreen,
 		FSAA:              int(cvars.VideoFsaa.Value()),
 		Borderless:        cvars.VideoBorderLess.Value() != 0,
 		DesktopFullscreen: cvars.VideoDesktopFullscreen.Value() != 0,
-	})
+	}); err != nil {
+		return err
+	}
 	// setupGLState should get called whenever a new gl context gets created
 	// and window.SetMode could have created a context
 	// TODO: This window stuff needs a cleanup.
@@ -67,8 +72,6 @@ func videoSetMode(width, height int32, fullscreen bool) error {
 		}
 		return MS_WINDOWED
 	}()
-
-	screen.disabled = temp
 
 	Key_ClearStates()
 
@@ -161,47 +164,50 @@ var (
 	modestate = MS_UNINIT
 )
 
-func toggleFullScreen() {
-	// This is buggy. It seems to miss changing the global 'vid' object and whatnot.
-	flags := func() uint32 {
-		if window.Fullscreen() {
-			return 0 // windowed
-		}
-		if cvars.VideoDesktopFullscreen.Value() != 0 {
-			return sdl.WINDOW_FULLSCREEN
-		}
-		return sdl.WINDOW_FULLSCREEN_DESKTOP
-	}()
-	w := window.Get()
-	if err := w.SetFullscreen(flags); err != nil {
-		if window.Fullscreen() {
-			cvars.VideoFullscreen.SetByString("0")
-		} else {
-			cvars.VideoFullscreen.SetByString("1")
-		}
-		cmdBuf.AddText("vid_restart\n")
-	} else {
-		StatusbarChanged()
-		if window.Fullscreen() {
-			modestate = MS_FULLSCREEN
-		} else {
-			modestate = MS_WINDOWED
-		}
-		syncVideoCvars()
-		switch keyDestination {
-		case keys.Console, keys.Menu:
-			switch modestate {
-			case MS_WINDOWED:
-				inputDeactivate(true) // free cursor
-			case MS_FULLSCREEN:
-				inputActivate()
-			}
+func updateMouseGrab() {
+	switch keyDestination {
+	case keys.Console, keys.Menu:
+		switch modestate {
+		case MS_WINDOWED:
+			inputDeactivate(true) // free cursor
+		case MS_FULLSCREEN:
+			inputActivate()
 		}
 	}
-	// this addition fixes at least the 'to fullscreen'
-	// not sure what the issue is with 'from fullscreen' as it looks distorted
-	width, height := window.Size()
-	screen.UpdateSize(width, height)
+}
+
+func checkDisplayMode(width, height int32, fullscreen bool) bool {
+	if validDisplayMode(width, height, fullscreen) {
+		return true
+	}
+	mode := "fullscreen"
+	if !fullscreen {
+		mode = "windowed"
+	}
+	conlog.Printf("%dx%d %s is not a valid mode\n", width, height, mode)
+	return false
+}
+
+func toggleFullScreen() {
+	if window.Get() == nil {
+		return
+	}
+	wantFullscreen := !window.Fullscreen()
+	width := int32(cvars.VideoWidth.Value())
+	height := int32(cvars.VideoHeight.Value())
+
+	if !checkDisplayMode(width, height, wantFullscreen) {
+		return
+	}
+
+	if err := videoSetMode(width, height, wantFullscreen); err != nil {
+		slog.Error("Failed to toggle fullscreen", slog.Any("err", err))
+		return
+	}
+
+	StatusbarChanged()
+	syncVideoCvars()
+	updateMouseGrab()
 }
 
 func b2s(b bool) string {
@@ -283,12 +289,7 @@ func vidRestart() error {
 	height := int32(cvars.VideoHeight.Value())
 	fullscreen := cvars.VideoFullscreen.Bool()
 
-	if !validDisplayMode(width, height, fullscreen) {
-		mode := "fullscreen"
-		if !fullscreen {
-			mode = "windowed"
-		}
-		conlog.Printf("%dx%d %s is not a valid mode\n", width, height, mode)
+	if !checkDisplayMode(width, height, fullscreen) {
 		return nil
 	}
 
@@ -297,17 +298,7 @@ func vidRestart() error {
 	}
 
 	syncVideoCvars()
-
-	// update mouse grab
-	switch keyDestination {
-	case keys.Console, keys.Menu:
-		switch modestate {
-		case MS_WINDOWED:
-			inputDeactivate(true) // free cursor
-		case MS_FULLSCREEN:
-			inputActivate()
-		}
-	}
+	updateMouseGrab()
 	return nil
 }
 

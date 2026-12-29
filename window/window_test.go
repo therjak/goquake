@@ -46,3 +46,45 @@ func TestFullscreenFlags(t *testing.T) {
 		})
 	}
 }
+
+func TestFullscreenFlagsSelection(t *testing.T) {
+	tests := []struct {
+		name              string
+		fullscreen        bool
+		desktopFullscreen bool
+		want              uint32
+	}{
+		{
+			name:              "windowed with desktop fullscreen disabled",
+			fullscreen:        false,
+			desktopFullscreen: false,
+			want:              0,
+		},
+		{
+			name:              "windowed with desktop fullscreen enabled",
+			fullscreen:        false,
+			desktopFullscreen: true,
+			want:              0,
+		},
+		{
+			name:              "exclusive fullscreen",
+			fullscreen:        true,
+			desktopFullscreen: false,
+			want:              sdl.WINDOW_FULLSCREEN,
+		},
+		{
+			name:              "desktop fullscreen",
+			fullscreen:        true,
+			desktopFullscreen: true,
+			want:              sdl.WINDOW_FULLSCREEN_DESKTOP,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := fullscreenFlags(tc.fullscreen, tc.desktopFullscreen); got != tc.want {
+				t.Errorf("fullscreenFlags(%v, %v) = %#x, want %#x", tc.fullscreen, tc.desktopFullscreen, got, tc.want)
+			}
+		})
+	}
+}
