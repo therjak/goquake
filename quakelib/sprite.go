@@ -68,6 +68,10 @@ func (r *qRenderer) DrawSpriteModel(e *Entity, m *spr.Model) {
 		return
 	}
 
+	if len(m.Data.Frames) == 0 {
+		return
+	}
+
 	t := float32(cl.time) + e.SyncBase
 	cf := e.Frame
 	if cf >= len(m.Data.Frames) || cf < 0 {
