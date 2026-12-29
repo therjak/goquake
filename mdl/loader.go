@@ -217,6 +217,16 @@ type frameGroup struct {
 	fv []frameVertex
 }
 
+func isFiniteVec3(v [3]float32) bool {
+	for _, c := range v {
+		f := float64(c)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return false
+		}
+	}
+	return true
+}
+
 func load(name string, buf io.ReadSeeker) (*Model, error) {
 	mod := &Model{
 		name: name,
@@ -256,6 +266,12 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 	}
 	if h.SkinCount < 1 || h.SkinCount > MaxAliasSkins {
 		return nil, fmt.Errorf("model %s has invalid # of skins: %d", name, h.SkinCount)
+	}
+	if !isFiniteVec3(h.Scale) {
+		return nil, fmt.Errorf("model %s has non-finite scale: %v", name, h.Scale)
+	}
+	if !isFiniteVec3(h.Translate) {
+		return nil, fmt.Errorf("model %s has non-finite translate: %v", name, h.Translate)
 	}
 	mod.SkinCount = int(h.SkinCount)
 	mod.Scale = vec.Vec3{h.Scale[0], h.Scale[1], h.Scale[2]}
