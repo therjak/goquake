@@ -59,7 +59,7 @@ type Model struct {
 	vertexElementArrayBufferData []uint16
 
 	// VertexArrayBuffer is a gl.Buffer with following data layout:
-	// ([ 4 int8 xyzw, 4 uint8 normal(xyzw) ] * numverts ) * posecount
+	// ([ 4 uint8 xyzw, 4 int8 normal(xyzw) ] * numverts ) * posecount
 	// (2 float32 s,t texcoord)
 	// use an offset to jump to correct pose, afterwards you have numverts
 	// vertices with normals as the actual 'model'
