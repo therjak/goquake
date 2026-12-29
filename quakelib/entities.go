@@ -23,14 +23,14 @@ const (
 )
 
 var (
-	// TODO(therjak): this should probably be a two stage thing
-	// one of idx to Entity and one idx to texture.
-	// currently it is not realy possible to clean up
-	playerTextures map[*Entity]*texture.Texture
+	// playerTextures caches raw palette-index (GL_R8) textures keyed by their
+	// source skin texture so translated alias draws support SkinNum changes,
+	// animated skin groups, and shared player/corpse skins without re-uploading.
+	playerTextures map[*texture.Texture]*texture.Texture
 )
 
 func init() {
-	playerTextures = make(map[*Entity]*texture.Texture)
+	playerTextures = make(map[*texture.Texture]*texture.Texture)
 	addCommand("entities", printEntities)
 }
 
@@ -59,16 +59,21 @@ func createPlayerSkin(i int, e *Entity) {
 	if !ok || m == nil {
 		return
 	}
-	skinNum := e.SkinNum
-	if skinNum < 0 || skinNum >= len(m.Textures) {
-		skinNum = 0
-	}
-	name := fmt.Sprintf("player_%d", i-1) // make it 0 based
-	ot := m.Textures[skinNum][0]
-	playerTextures[e] = textureManager.LoadRawIndexTex(name, int(ot.Width), int(ot.Height), ot.Data)
 	if e.ColorMap == 0 {
 		e.ColorMap = i
 	}
+}
+
+func getPlayerSkinTexture(src *texture.Texture) *texture.Texture {
+	if src == nil || len(src.Data) == 0 {
+		return nil
+	}
+	if pt, ok := playerTextures[src]; ok {
+		return pt
+	}
+	pt := textureManager.LoadRawIndexTex(src.Name()+"_idx", int(src.Width), int(src.Height), src.Data)
+	playerTextures[src] = pt
+	return pt
 }
 
 type state struct {
