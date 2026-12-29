@@ -15,8 +15,6 @@ import (
 	"goquake/math/vec"
 	qm "goquake/model"
 	"goquake/texture"
-
-	"github.com/chewxy/math32"
 )
 
 const (
@@ -506,7 +504,9 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 		}
 	}
 
-	calcFrames(mod, &h, fs)
+	if err := calcFrames(mod, &h, fs); err != nil {
+		return nil, err
+	}
 	mod.setupBuffers(fs, texCoords, triangles)
 
 	return mod, nil
@@ -604,14 +604,14 @@ func (m *Model) UploadBuffer() {
 	m.vertexArrayBufferData = nil
 }
 
-func calcFrames(mod *Model, pheader *header, frames []frame) {
-	mins := vec.Vec3{math.MaxFloat32, math.MaxFloat32, math.MaxFloat32}
-	maxs := vec.Vec3{-math.MaxFloat32, -math.MaxFloat32, -math.MaxFloat32}
+func calcFrames(mod *Model, pheader *header, frames []frame) error {
+	mins := [3]float64{math.Inf(1), math.Inf(1), math.Inf(1)}
+	maxs := [3]float64{math.Inf(-1), math.Inf(-1), math.Inf(-1)}
 
 	mod.Frames = make([]Frame, len(frames))
 
-	var radius float32
-	var yawRadius float32
+	var radius float64
+	var yawRadius float64
 	firstPose := 0
 	for i := range frames {
 		f := &frames[i]
@@ -625,32 +625,37 @@ func calcFrames(mod *Model, pheader *header, frames []frame) {
 			fg := &f.fg[j]
 			for k := range fg.fv {
 				fv := &fg.fv[k]
-				v := vec.Vec3{
-					float32(fv.PackedPosition[0])*pheader.Scale[0] + pheader.Translate[0],
-					float32(fv.PackedPosition[1])*pheader.Scale[1] + pheader.Translate[1],
-					float32(fv.PackedPosition[2])*pheader.Scale[2] + pheader.Translate[2],
-				}
+				vx := float64(fv.PackedPosition[0])*float64(pheader.Scale[0]) + float64(pheader.Translate[0])
+				vy := float64(fv.PackedPosition[1])*float64(pheader.Scale[1]) + float64(pheader.Translate[1])
+				vz := float64(fv.PackedPosition[2])*float64(pheader.Scale[2]) + float64(pheader.Translate[2])
 
-				mins[0] = min(mins[0], v[0])
-				mins[1] = min(mins[1], v[1])
-				mins[2] = min(mins[2], v[2])
-				maxs[0] = max(maxs[0], v[0])
-				maxs[1] = max(maxs[1], v[1])
-				maxs[2] = max(maxs[2], v[2])
+				mins[0] = min(mins[0], vx)
+				mins[1] = min(mins[1], vy)
+				mins[2] = min(mins[2], vz)
+				maxs[0] = max(maxs[0], vx)
+				maxs[1] = max(maxs[1], vy)
+				maxs[2] = max(maxs[2], vz)
 
-				dist := v[0]*v[0] + v[1]*v[1]
+				dist := vx*vx + vy*vy
 				if yawRadius < dist {
 					yawRadius = dist
 				}
-				dist += v[2] * v[2]
+				dist += vz * vz
 				if radius < dist {
 					radius = dist
 				}
 			}
 		}
 	}
-	mod.mins = mins
-	mod.maxs = maxs
-	mod.Radius = math32.Sqrt(radius)
-	mod.YawRadius = math32.Sqrt(yawRadius)
+	mod.mins = vec.Vec3{float32(mins[0]), float32(mins[1]), float32(mins[2])}
+	mod.maxs = vec.Vec3{float32(maxs[0]), float32(maxs[1]), float32(maxs[2])}
+	mod.Radius = float32(math.Sqrt(radius))
+	mod.YawRadius = float32(math.Sqrt(yawRadius))
+
+	if !isFiniteVec3(mod.mins) || !isFiniteVec3(mod.maxs) ||
+		math.IsNaN(float64(mod.Radius)) || math.IsInf(float64(mod.Radius), 0) ||
+		math.IsNaN(float64(mod.YawRadius)) || math.IsInf(float64(mod.YawRadius), 0) {
+		return fmt.Errorf("model %s has non-finite bounds", mod.name)
+	}
+	return nil
 }

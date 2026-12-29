@@ -142,6 +142,13 @@ func TestLoadValidation(t *testing.T) {
 		{"NaN translate", func(m *testMDL) { m.hdr.Translate[0] = float32(math.NaN()) }},
 		{"+Inf translate", func(m *testMDL) { m.hdr.Translate[1] = float32(math.Inf(1)) }},
 		{"-Inf translate", func(m *testMDL) { m.hdr.Translate[2] = float32(math.Inf(-1)) }},
+		{"overflowing scale bounds", func(m *testMDL) {
+			m.hdr.Scale[0] = 1e37
+			m.verts[1].PackedPosition[0] = 255
+		}},
+		{"overflowing radius bounds", func(m *testMDL) {
+			m.hdr.Translate = [3]float32{3e38, 3e38, 3e38}
+		}},
 		{"zero skin width", func(m *testMDL) { m.hdr.SkinWidth = 0 }},
 		{"negative skin width", func(m *testMDL) { m.hdr.SkinWidth = -4 }},
 		{"zero skin height", func(m *testMDL) { m.hdr.SkinHeight = 0 }},
@@ -586,5 +593,33 @@ func TestSetupBuffersSeamSplitting(t *testing.T) {
 	}
 	if sBack != wantSBack || tBack != wantT {
 		t.Fatalf("back seam ST = (%v, %v), want (%v, %v)", sBack, tBack, wantSBack, wantT)
+	}
+}
+
+func TestCalcFramesLargeFiniteCoords(t *testing.T) {
+	m := validTestMDL()
+	// 1e20 fits in float32, but (1e20)^2 = 1e40 overflows float32.
+	m.hdr.Scale = [3]float32{1e20, 1e20, 1e20}
+	m.verts = []frameVertex{
+		{PackedPosition: [3]byte{0, 0, 0}, LightNormalIndex: 0},
+		{PackedPosition: [3]byte{3, 4, 0}, LightNormalIndex: 1},
+		{PackedPosition: [3]byte{0, 0, 12}, LightNormalIndex: 2},
+	}
+
+	mod, err := load("large.mdl", m.encode(t))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := mod.YawRadius; got != 5e20 {
+		t.Fatalf("YawRadius = %v, want 5e20", got)
+	}
+	if got := mod.Radius; got != 12e20 {
+		t.Fatalf("Radius = %v, want 12e20", got)
+	}
+	if got := mod.Mins(); got != [3]float32{0, 0, 0} {
+		t.Fatalf("Mins = %v, want [0 0 0]", got)
+	}
+	if got := mod.Maxs(); got != [3]float32{3e20, 4e20, 12e20} {
+		t.Fatalf("Maxs = %v, want [3e20 4e20 12e20]", got)
 	}
 }
