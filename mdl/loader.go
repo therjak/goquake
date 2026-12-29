@@ -9,7 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"math"
-	"unsafe"
 
 	"goquake/filesystem"
 	"goquake/glh"
@@ -382,9 +381,7 @@ type aliasmesh struct {
 }
 
 func aNormal(f float32) byte {
-	var r byte
-	*(*int8)(unsafe.Pointer(&r)) = int8(127 * f)
-	return byte(r)
+	return byte(int8(127 * f))
 }
 
 func (m *Model) setupBuffers(frames []frame, texCoords []textureCoord, triangles []triangle) {
@@ -445,9 +442,9 @@ func (m *Model) setupBuffers(frames []frame, texCoords []textureCoord, triangles
 
 	m.STOffset = vboBuf.Len()
 	for _, d := range desc {
-		buf := [8]byte{}
-		*(*float32)(unsafe.Pointer(&buf[0])) = d.s
-		*(*float32)(unsafe.Pointer(&buf[4])) = d.t
+		var buf [8]byte
+		binary.NativeEndian.PutUint32(buf[0:4], math.Float32bits(d.s))
+		binary.NativeEndian.PutUint32(buf[4:8], math.Float32bits(d.t))
 		vboBuf.Write(buf[:])
 	}
 
