@@ -343,3 +343,56 @@ func TestLoadSkinGroup(t *testing.T) {
 		}
 	})
 }
+
+func TestModelPose(t *testing.T) {
+	mod := &Model{
+		Frames: []Frame{
+			{FirstPose: 0, NumPoses: 1, Interval: 0.1},
+			{FirstPose: 1, NumPoses: 3, Interval: 0.1},
+			{FirstPose: 4, NumPoses: 3, Interval: math.SmallestNonzeroFloat32},
+		},
+	}
+
+	cases := []struct {
+		name  string
+		frame int
+		t     float64
+		want  int
+	}{
+		{"single pose", 0, 1.5, 0},
+		{"out of range frame negative", -1, 0.5, 0},
+		{"out of range frame high", 99, 0.5, 0},
+		{"group pose 0", 1, 0.05, 1},
+		{"group pose 1", 1, 0.15, 2},
+		{"group pose 2", 1, 0.25, 3},
+		{"group wraps positive", 1, 0.35, 1},
+		{"group wraps negative", 1, -0.05, 3},
+		{"group wraps tiny negative", 1, -1e-18, 3},
+		{"group NaN time", 1, math.NaN(), 1},
+		{"group +Inf time", 1, math.Inf(1), 1},
+		{"group -Inf time", 1, math.Inf(-1), 1},
+		{"tiny interval large time stays in bounds", 2, 1e300, 4},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := mod.Pose(tc.frame, tc.t)
+			if got != tc.want {
+				t.Fatalf("Pose(%d, %v) = %d, want %d", tc.frame, tc.t, got, tc.want)
+			}
+		})
+	}
+
+	// Verify subnormal interval with normal time never returns out-of-bounds pose
+	for _, ts := range []float64{-10, 0, 0.5, 100, 1e10} {
+		got := mod.Pose(2, ts)
+		if got < 4 || got >= 7 {
+			t.Fatalf("Pose(2, %v) = %d, out of [4, 7)", ts, got)
+		}
+	}
+
+	empty := &Model{}
+	if got := empty.Pose(0, 1.0); got != 0 {
+		t.Fatalf("empty.Pose(0, 1.0) = %d, want 0", got)
+	}
+}
