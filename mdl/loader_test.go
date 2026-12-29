@@ -5,6 +5,8 @@ package mdl
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
+	"io"
 	"math"
 	"testing"
 
@@ -178,4 +180,73 @@ func TestLoadGroupFrameIntervalFallback(t *testing.T) {
 			}
 		})
 	}
+}
+
+type oneByteReadSeeker struct {
+	r *bytes.Reader
+}
+
+func (o *oneByteReadSeeker) Read(p []byte) (int, error) {
+	if len(p) > 1 {
+		p = p[:1]
+	}
+	return o.r.Read(p)
+}
+
+func (o *oneByteReadSeeker) Seek(offset int64, whence int) (int64, error) {
+	return o.r.Seek(offset, whence)
+}
+
+type errSeekReadSeeker struct {
+	r   io.ReadSeeker
+	err error
+}
+
+func (e *errSeekReadSeeker) Read(p []byte) (int, error) {
+	return e.r.Read(p)
+}
+
+func (e *errSeekReadSeeker) Seek(int64, int) (int64, error) {
+	return 0, e.err
+}
+
+func TestLoadReadAndSeekErrors(t *testing.T) {
+	t.Run("short reads on skin data succeed", func(t *testing.T) {
+		m := validTestMDL()
+		m.skinData = []byte{1, 2, 3, 4}
+		mod, err := load("short.mdl", &oneByteReadSeeker{r: m.encode(t)})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := mod.Textures[0][0].Data; !bytes.Equal(got, m.skinData) {
+			t.Fatalf("skin data = %v, want %v", got, m.skinData)
+		}
+	})
+
+	t.Run("truncated skin data fails", func(t *testing.T) {
+		m := validTestMDL()
+		m.skinData = []byte{1, 2} // shorter than SkinWidth*SkinHeight (4)
+		m.st = nil
+		m.tris = nil
+		m.hdr.FrameCount = 1
+		// Build truncated stream containing only header + skinType + partial skin
+		var buf bytes.Buffer
+		_ = binary.Write(&buf, binary.LittleEndian, m.hdr)
+		_ = binary.Write(&buf, binary.LittleEndian, int32(ALIAS_SKIN_SINGLE))
+		buf.Write(m.skinData)
+		if _, err := load("truncated.mdl", bytes.NewReader(buf.Bytes())); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("err = %v, want %v", err, io.ErrUnexpectedEOF)
+		}
+	})
+
+	t.Run("skin group seek error is returned", func(t *testing.T) {
+		m := validTestMDL()
+		m.skinType = ALIAS_SKIN_GROUP
+		m.skinCount = 2
+		seekErr := errors.New("seek failed")
+		_, err := load("seekerr.mdl", &errSeekReadSeeker{r: m.encode(t), err: seekErr})
+		if !errors.Is(err, seekErr) {
+			t.Fatalf("err = %v, want %v", err, seekErr)
+		}
+	})
 }
