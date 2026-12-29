@@ -456,14 +456,19 @@ func readEarlyVideoCvars() {
 	}
 }
 
-func videoInit() error {
-	err := sdl.InitSubSystem(sdl.INIT_VIDEO)
-	if err != nil {
+func videoInit() (retErr error) {
+	if err := sdl.InitSubSystem(sdl.INIT_VIDEO); err != nil {
 		return fmt.Errorf("Couldn't init SDL video: %v", err)
 	}
+	defer func() {
+		if retErr != nil {
+			window.Shutdown()
+			sdl.QuitSubSystem(sdl.INIT_VIDEO)
+		}
+	}()
 	mode, err := sdl.GetDesktopDisplayMode(0) // TODO: fix multi monitor support
 	if err != nil {
-		return fmt.Errorf("Could not get desktop display mode")
+		return fmt.Errorf("Could not get desktop display mode: %w", err)
 	}
 
 	readEarlyVideoCvars()
@@ -508,11 +513,10 @@ func videoInit() error {
 		height = 480
 		fullscreen = false
 	}
-	videoInitialized = true
-
 	if err := videoSetMode(width, height, fullscreen); err != nil {
 		return err
 	}
+	videoInitialized = true
 
 	window.InitIcon()
 

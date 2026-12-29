@@ -156,7 +156,26 @@ func createWindow(width, height int32, flags uint32) (*sdl.Window, error) {
 	return nil, err
 }
 
-func SetMode(m Mode) error {
+func SetMode(m Mode) (retErr error) {
+	createdWindow := false
+	createdContext := false
+	defer func() {
+		if retErr == nil {
+			return
+		}
+		if createdContext {
+			glh.SetContextActive(false)
+			if context != nil {
+				sdl.GLDeleteContext(context)
+				context = nil
+			}
+		}
+		if createdWindow && window != nil {
+			window.Destroy()
+			window = nil
+		}
+	}()
+
 	sdl.GLSetAttribute(sdl.GL_DEPTH_SIZE, 24)
 	sdl.GLSetAttribute(sdl.GL_STENCIL_SIZE, 8)
 
@@ -181,6 +200,7 @@ func SetMode(m Mode) error {
 		if err != nil {
 			return fmt.Errorf("couldn't create window: %w", err)
 		}
+		createdWindow = true
 	}
 	if Fullscreen() {
 		if err := window.SetFullscreen(0); err != nil {
@@ -205,6 +225,7 @@ func SetMode(m Mode) error {
 		if err != nil {
 			return fmt.Errorf("couldn't create GL context: %w", err)
 		}
+		createdContext = true
 		// Initialize Glow
 		if err := gl.Init(); err != nil {
 			return fmt.Errorf("couldn't init gl: %w", err)

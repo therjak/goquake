@@ -102,10 +102,15 @@ func CallCMain() error {
 		// ExtraMaps_Init();
 		// Modlist_Init();
 		// DemoList_Init();
-		if err := mainthread.CallErr(func() error {
+		if err := mainthread.CallErr(func() (retErr error) {
 			if err := videoInit(); err != nil {
 				return err
 			}
+			defer func() {
+				if retErr != nil {
+					videoShutdown()
+				}
+			}()
 			if err := shaderInit(); err != nil {
 				return err
 			}
