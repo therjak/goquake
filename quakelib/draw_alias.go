@@ -191,27 +191,27 @@ func (r *qRenderer) cullBrush(e *Entity, model *bsp.Model) bool {
 		vec.Add(e.Origin, model.Maxs()))
 }
 
-func (r *qRenderer) cullAlias(e *Entity, model *mdl.Model) bool {
-	if e.Angles[0] != 0 || e.Angles[2] != 0 {
+func (r *qRenderer) cullAlias(ld *lerpData, model *mdl.Model) bool {
+	if ld.angles[0] != 0 || ld.angles[2] != 0 {
 		return r.CullBox(
-			vec.Add(e.Origin, vec.Vec3{-model.Radius, -model.Radius, -model.Radius}),
-			vec.Add(e.Origin, vec.Vec3{model.Radius, model.Radius, model.Radius}))
+			vec.Add(ld.origin, vec.Vec3{-model.Radius, -model.Radius, -model.Radius}),
+			vec.Add(ld.origin, vec.Vec3{model.Radius, model.Radius, model.Radius}))
 	}
-	if e.Angles[1] != 0 {
+	if ld.angles[1] != 0 {
 		return r.CullBox(
-			vec.Add(e.Origin, vec.Vec3{-model.YawRadius, -model.YawRadius, model.Mins()[2]}),
-			vec.Add(e.Origin, vec.Vec3{model.YawRadius, model.YawRadius, model.Maxs()[2]}))
+			vec.Add(ld.origin, vec.Vec3{-model.YawRadius, -model.YawRadius, model.Mins()[2]}),
+			vec.Add(ld.origin, vec.Vec3{model.YawRadius, model.YawRadius, model.Maxs()[2]}))
 	}
 	return r.CullBox(
-		vec.Add(e.Origin, model.Mins()),
-		vec.Add(e.Origin, model.Maxs()))
+		vec.Add(ld.origin, model.Mins()),
+		vec.Add(ld.origin, model.Maxs()))
 }
 
 func (r *qRenderer) DrawAliasModel(e *Entity, model *mdl.Model) {
 	ld := &lerpData{}
 	ld.setupAliasFrame(e, model)
 	ld.setupEntityTransform(e)
-	if r.cullAlias(e, model) {
+	if r.cullAlias(ld, model) {
 		return
 	}
 	alpha := entAlphaDecode(e.Alpha)
