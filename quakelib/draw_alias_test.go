@@ -101,3 +101,35 @@ func TestSetupEntityTransformZeroLerpFinishNoNaN(t *testing.T) {
 		t.Fatalf("ld.origin = %v, want %v", ld.origin, e.Origin)
 	}
 }
+
+func TestCullAliasUsesLerpedTransform(t *testing.T) {
+	// Frustum keeps everything with x >= 0 (normal = (+1, 0, 0), dist = 0, signBits = 0).
+	r := &qRenderer{}
+	r.frustum[0] = fPlane{
+		normal:   vec.Vec3{1, 0, 0},
+		dist:     0,
+		signBits: 0,
+	}
+
+	m := &mdl.Model{
+		Radius:    10,
+		YawRadius: 10,
+	}
+
+	// Lerped origin is inside frustum (x = 5), so it must not be culled.
+	if r.cullAlias(&lerpData{origin: vec.Vec3{5, 0, 0}}, m) {
+		t.Fatalf("expected lerped origin inside frustum not to be culled")
+	}
+	// Lerped origin is outside frustum (x = -5), with zero angles (mins/maxs = 0), so it must be culled.
+	if !r.cullAlias(&lerpData{origin: vec.Vec3{-5, 0, 0}}, m) {
+		t.Fatalf("expected lerped origin outside frustum to be culled")
+	}
+	// With non-zero yaw, YawRadius = 10 extends x from -5 to +5 (>= 0), so it must not be culled.
+	if r.cullAlias(&lerpData{origin: vec.Vec3{-5, 0, 0}, angles: vec.Vec3{0, 45, 0}}, m) {
+		t.Fatalf("expected yaw-rotated model overlapping frustum not to be culled")
+	}
+	// With non-zero pitch/roll, Radius = 10 extends x from -5 to +5 (>= 0), so it must not be culled.
+	if r.cullAlias(&lerpData{origin: vec.Vec3{-5, 0, 0}, angles: vec.Vec3{45, 0, 0}}, m) {
+		t.Fatalf("expected pitch-rotated model overlapping frustum not to be culled")
+	}
+}
