@@ -210,7 +210,9 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 			// TODO: FloodFillSkin
 			tn := fmt.Sprintf("%s:frame%d", name, i)
 			data := make([]byte, skinSize)
-			buf.Read(data)
+			if _, err := io.ReadFull(buf, data); err != nil {
+				return nil, err
+			}
 			if fullBright(data) {
 				fbtn := fmt.Sprintf("%s:frame%d_glow", name, i)
 				fbtf := texture.TexPrefPad | texture.TexPrefFullBright
@@ -241,7 +243,9 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 				return nil, err
 			}
 			// TODO: actually read the groupskins instead of just skipping them
-			buf.Seek(skinSize*int64(skinCount), io.SeekCurrent)
+			if _, err := buf.Seek(skinSize*int64(skinCount), io.SeekCurrent); err != nil {
+				return nil, err
+			}
 		}
 	}
 
