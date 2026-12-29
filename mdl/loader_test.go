@@ -227,7 +227,7 @@ func (o *oneByteReadSeeker) Seek(offset int64, whence int) (int64, error) {
 func TestLoadReadAndSeekErrors(t *testing.T) {
 	t.Run("short reads on skin data succeed", func(t *testing.T) {
 		m := validTestMDL()
-		m.skinData = []byte{1, 2, 3, 4}
+		m.skinData = []byte{0, 2, 3, 4}
 		mod, err := load("short.mdl", &oneByteReadSeeker{r: m.encode(t)})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -275,9 +275,9 @@ func TestLoadSkinGroup(t *testing.T) {
 		m.skinCount = 3
 		m.skinIntervals = []float32{0.1, 0.3, 0.6}
 		m.groupSkins = [][]byte{
-			{1, 2, 3, 4},       // no fullbright
-			{1, 240, 3, 4},     // has fullbright (>223)
-			{10, 20, 30, 40},   // no fullbright
+			{0, 2, 3, 4},     // no fullbright
+			{0, 240, 3, 4},   // has fullbright (>223)
+			{0, 20, 30, 40},  // no fullbright
 		}
 		mod, err := load("skingroup.mdl", m.encode(t))
 		if err != nil {
@@ -420,4 +420,62 @@ func TestANormalRounding(t *testing.T) {
 			t.Fatalf("aNormal(%v) = %d, want %d", tc.in, got, tc.want)
 		}
 	}
+}
+
+func TestFloodFillSkin(t *testing.T) {
+	t.Run("fills interior with black and border with neighbor color", func(t *testing.T) {
+		// 4x4 skin: background=9 around a 2x2 island of color 42 in bottom-right,
+		// with an interior pixel of color 9 inside a ring (not reachable from (0,0)).
+		// Row 0: 9, 9,  9,  9
+		// Row 1: 9, 9, 42, 42
+		// Row 2: 9, 42, 9, 42
+		// Row 3: 9, 42, 42, 42
+		skin := []byte{
+			9, 9, 9, 9,
+			9, 9, 42, 42,
+			9, 42, 9, 42,
+			9, 42, 42, 42,
+		}
+		floodFillSkin(skin, 4, 4)
+
+		want := []byte{
+			0, 0, 42, 42,
+			0, 42, 42, 42,
+			42, 42, 9, 42, // (2,2) stays 9 (disconnected from (0,0))
+			42, 42, 42, 42,
+		}
+		if !bytes.Equal(skin, want) {
+			t.Fatalf("floodFillSkin =\n%v\nwant\n%v", skin, want)
+		}
+	})
+
+	t.Run("skips black or transparent background", func(t *testing.T) {
+		for _, bg := range []byte{0, 255} {
+			orig := []byte{bg, bg, bg, 10}
+			got := append([]byte(nil), orig...)
+			floodFillSkin(got, 2, 2)
+			if !bytes.Equal(got, orig) {
+				t.Fatalf("bg=%d: got %v, want unchanged %v", bg, got, orig)
+			}
+		}
+	})
+
+	t.Run("fullbright background cleared before fullBright detection", func(t *testing.T) {
+		m := validTestMDL()
+		m.hdr.SkinWidth = 2
+		m.hdr.SkinHeight = 2
+		// Background is 240 (fullbright), island pixel is 10 (not fullbright)
+		m.skinData = []byte{240, 240, 240, 10}
+		mod, err := load("fbbg.mdl", m.encode(t))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(mod.FBTextures[0]) != 0 {
+			t.Fatalf("expected no fullbright texture after flood fill, got %v", mod.FBTextures[0])
+		}
+		want := []byte{0, 10, 10, 10}
+		if !bytes.Equal(mod.Textures[0][0].Data, want) {
+			t.Fatalf("skin data = %v, want %v", mod.Textures[0][0].Data, want)
+		}
+	})
 }
