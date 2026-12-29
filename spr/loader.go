@@ -114,6 +114,9 @@ func load(name string, buf io.Reader) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
+	if h.Name != [4]byte{'I', 'D', 'S', 'P'} {
+		return nil, fmt.Errorf("%s has wrong magic (%q should be %q)", name, h.Name, "IDSP")
+	}
 	if h.Version != spriteVersion {
 		return nil, fmt.Errorf("%s has wrong version number (%d should be %d)", name, h.Version, spriteVersion)
 	}
