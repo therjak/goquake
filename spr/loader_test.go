@@ -12,6 +12,7 @@ import (
 	"testing/iotest"
 
 	qm "goquake/model"
+	"goquake/texture"
 )
 
 var m qm.Model = &Model{}
@@ -93,6 +94,9 @@ func TestReadFrameShortReads(t *testing.T) {
 	}
 	if got.Texture.Width != f.Width || got.Texture.Height != f.Height {
 		t.Errorf("got dimensions %dx%d, want %dx%d", got.Texture.Width, got.Texture.Height, f.Width, f.Height)
+	}
+	if !got.Texture.Flags(texture.TexPrefClamp) {
+		t.Error("expected TexPrefClamp flag on sprite texture")
 	}
 }
 

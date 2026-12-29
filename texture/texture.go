@@ -21,6 +21,7 @@ const (
 	TexPrefNoBright
 	TexPrefConChars
 	TexPrefWarpImage
+	TexPrefClamp
 	TexPrefNone TexPref = 0
 )
 
