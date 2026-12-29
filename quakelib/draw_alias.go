@@ -244,10 +244,10 @@ func (r *qRenderer) DrawAliasModel(e *Entity, model *mdl.Model) {
 	bottom := 0
 	useTranslate := false
 	if !cvars.GlNoColors.Bool() && e.ColorMap != 0 {
-		if pt := playerTextures[e]; pt != nil {
-			tx = pt
-			playerNum := e.ColorMap - 1
-			if playerNum >= 0 && playerNum < cl.maxClients {
+		playerNum := e.ColorMap - 1
+		if playerNum >= 0 && playerNum < cl.maxClients {
+			if pt := getPlayerSkinTexture(tx); pt != nil {
+				tx = pt
 				s := &cl.scores[playerNum]
 				top = s.topColor
 				bottom = s.bottomColor
