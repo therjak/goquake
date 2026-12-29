@@ -213,6 +213,9 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
+	if h.ID != Magic {
+		return nil, fmt.Errorf("%s has wrong magic number (0x%x should be 0x%x)", name, uint32(h.ID), uint32(Magic))
+	}
 	if h.Version != aliasVersion {
 		return nil, fmt.Errorf("%s has wrong version number (%d should be %d)", name, h.Version, aliasVersion)
 	}
