@@ -88,6 +88,7 @@ const (
 	MaxAliasTris       = 2048
 	MaxAliasSkins      = 32
 	MaxAliasGroupSkins = 256
+	MaxSkinDimension   = 4096
 )
 
 func (q *Model) Mins() vec.Vec3 {
@@ -214,7 +215,7 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 	if h.Version != aliasVersion {
 		return nil, fmt.Errorf("%s has wrong version number (%d should be %d)", name, h.Version, aliasVersion)
 	}
-	if h.SkinWidth <= 0 || h.SkinHeight <= 0 {
+	if h.SkinWidth <= 0 || h.SkinHeight <= 0 || h.SkinWidth > MaxSkinDimension || h.SkinHeight > MaxSkinDimension {
 		return nil, fmt.Errorf("model %s has invalid skin dimensions: %dx%d", name, h.SkinWidth, h.SkinHeight)
 	}
 	if h.SkinHeight > 480 {

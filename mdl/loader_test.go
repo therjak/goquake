@@ -140,6 +140,8 @@ func TestLoadValidation(t *testing.T) {
 		{"zero skin height", func(m *testMDL) { m.hdr.SkinHeight = 0 }},
 		{"negative skin height", func(m *testMDL) { m.hdr.SkinHeight = -4 }},
 		{"both skin dimensions negative", func(m *testMDL) { m.hdr.SkinWidth = -4; m.hdr.SkinHeight = -4 }},
+		{"oversized skin width", func(m *testMDL) { m.hdr.SkinWidth = MaxSkinDimension + 1 }},
+		{"oversized skin height", func(m *testMDL) { m.hdr.SkinHeight = MaxSkinDimension + 1 }},
 		{"too many triangles", func(m *testMDL) { m.hdr.TriangleCount = MaxAliasTris + 1 }},
 		{"too many frames", func(m *testMDL) { m.hdr.FrameCount = MaxAliasFrames + 1 }},
 		{"skin group zero skins", func(m *testMDL) { m.skinType = ALIAS_SKIN_GROUP; m.skinCount = 0 }},
