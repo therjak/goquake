@@ -182,6 +182,8 @@ func TestLoadGroupFrameIntervalFallback(t *testing.T) {
 		{"zero interval falls back to default", 0, 0.1},
 		{"negative interval falls back to default", -0.5, 0.1},
 		{"NaN interval falls back to default", float32(math.NaN()), 0.1},
+		{"+Inf interval falls back to default", float32(math.Inf(1)), 0.1},
+		{"-Inf interval falls back to default", float32(math.Inf(-1)), 0.1},
 	}
 
 	for _, tc := range cases {

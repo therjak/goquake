@@ -340,7 +340,7 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 			}
 			// This should be able to support variable frame rates. It does not look
 			// like any engine supports it but all just read the first.
-			if intervals[0] > 0 {
+			if intervals[0] > 0 && !math.IsInf(float64(intervals[0]), 0) {
 				fs[i].interval = intervals[0]
 			}
 		}
