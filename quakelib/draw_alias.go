@@ -229,8 +229,11 @@ func (r *qRenderer) DrawAliasModel(e *Entity, model *mdl.Model) {
 	modelview.Translate(model.Translate[0], model.Translate[1], model.Translate[2])
 	modelview.Scale(model.Scale[0], model.Scale[1], model.Scale[2])
 
+	if len(model.Textures) == 0 {
+		return
+	}
 	skin := e.SkinNum
-	if e.SkinNum >= model.SkinCount && e.SkinNum < 0 {
+	if skin >= len(model.Textures) || skin < 0 {
 		skin = 0
 	}
 	var fb *texture.Texture
