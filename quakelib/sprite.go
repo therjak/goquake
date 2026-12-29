@@ -3,6 +3,7 @@ package quakelib
 
 import (
 	"log"
+	"unsafe"
 
 	"goquake/glh"
 	"goquake/math/vec"
@@ -26,6 +27,7 @@ type qSpriteDrawer struct {
 	alpha      int32
 	fogDensity int32
 	fogColor   int32
+	vertices   [20]float32
 }
 
 func NewSpriteDrawer() (*qSpriteDrawer, error) {
@@ -37,9 +39,16 @@ func NewSpriteDrawer() (*qSpriteDrawer, error) {
 	d.vao = glh.NewVertexArray()
 	d.vao.Bind()
 	d.vbo = glh.NewBuffer(glh.ArrayBuffer)
+	d.vbo.Bind()
+	gl.BufferData(gl.ARRAY_BUFFER, 4*len(d.vertices), nil, gl.STREAM_DRAW)
+	gl.EnableVertexAttribArray(0)
+	gl.EnableVertexAttribArray(1)
+	gl.VertexAttribPointerWithOffset(0, 3, gl.FLOAT, false, 4*5, 0)
+	gl.VertexAttribPointerWithOffset(1, 2, gl.FLOAT, false, 4*5, 3*4)
 	d.ebo = glh.NewBuffer(glh.ElementArrayBuffer)
 	d.ebo.Bind()
 	d.ebo.SetData(4*len(elements), gl.Ptr(elements))
+	gl.BindVertexArray(0)
 	var err error
 	d.prog, err = newSpriteDrawProgram()
 	if err != nil {
@@ -154,7 +163,7 @@ func (r *qRenderer) DrawSpriteModel(e *Entity, m *spr.Model) {
 	p4 := vec.FMA(e.Origin, frame.Down, sUp)
 	p4 = vec.FMA(p4, frame.Right, sRight)
 
-	vertices := []float32{
+	spriteDrawer.vertices = [20]float32{
 		p2[0], p2[1], p2[2], 0, 0,
 		p3[0], p3[1], p3[2], 1, 0,
 		p4[0], p4[1], p4[2], 1, 1,
@@ -163,17 +172,8 @@ func (r *qRenderer) DrawSpriteModel(e *Entity, m *spr.Model) {
 
 	spriteDrawer.prog.Use()
 	spriteDrawer.vao.Bind()
-	spriteDrawer.ebo.Bind()
 	spriteDrawer.vbo.Bind()
-	spriteDrawer.vbo.SetData(4*len(vertices), gl.Ptr(vertices))
-
-	gl.EnableVertexAttribArray(0)
-	defer gl.DisableVertexAttribArray(0)
-	gl.EnableVertexAttribArray(1)
-	defer gl.DisableVertexAttribArray(1)
-
-	gl.VertexAttribPointerWithOffset(0, 3, gl.FLOAT, false, 4*5, 0)
-	gl.VertexAttribPointerWithOffset(1, 2, gl.FLOAT, false, 4*5, 3*4)
+	gl.BufferSubData(gl.ARRAY_BUFFER, 0, 4*len(spriteDrawer.vertices), unsafe.Pointer(&spriteDrawer.vertices[0]))
 
 	view.projection.SetAsUniform(spriteDrawer.projection)
 	view.modelView.SetAsUniform(spriteDrawer.modelview)
