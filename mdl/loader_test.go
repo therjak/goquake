@@ -135,6 +135,7 @@ func TestLoadValidation(t *testing.T) {
 		name   string
 		mutate func(*testMDL)
 	}{
+		{"wrong magic", func(m *testMDL) { m.hdr.ID = 0x12345678 }},
 		{"zero skin width", func(m *testMDL) { m.hdr.SkinWidth = 0 }},
 		{"negative skin width", func(m *testMDL) { m.hdr.SkinWidth = -4 }},
 		{"zero skin height", func(m *testMDL) { m.hdr.SkinHeight = 0 }},
