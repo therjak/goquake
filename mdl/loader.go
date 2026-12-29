@@ -122,12 +122,67 @@ func fullBright(data []byte) bool {
 	return false
 }
 
+// floodFillSkin replaces background pixels (4-connected to (0,0) with the same
+// palette index as skin[0]) so bilinear filtering does not bleed background
+// colors across UV island seams. Background pixels bordering non-background
+// pixels take an adjacent border color; interior background pixels become 0
+// (opaque black).
+func floodFillSkin(skin []byte, width, height int) {
+	if width <= 0 || height <= 0 || len(skin) < width*height {
+		return
+	}
+	const filledColor = 0 // opaque black in Quake palette
+	fillColor := skin[0]
+	if fillColor == filledColor || fillColor == 255 {
+		return
+	}
+
+	type point struct{ x, y int }
+	visited := make([]bool, width*height)
+	visited[0] = true
+	queue := make([]point, 1, 64)
+	queue[0] = point{0, 0}
+
+	for head := 0; head < len(queue); head++ {
+		p := queue[head]
+		idx := p.x + p.y*width
+		fdc := byte(filledColor)
+
+		step := func(nx, ny int) {
+			nidx := nx + ny*width
+			if visited[nidx] {
+				return
+			}
+			if skin[nidx] == fillColor {
+				visited[nidx] = true
+				queue = append(queue, point{nx, ny})
+			} else if skin[nidx] != 255 {
+				fdc = skin[nidx]
+			}
+		}
+
+		if p.x > 0 {
+			step(p.x-1, p.y)
+		}
+		if p.x < width-1 {
+			step(p.x+1, p.y)
+		}
+		if p.y > 0 {
+			step(p.x, p.y-1)
+		}
+		if p.y < height-1 {
+			step(p.x, p.y+1)
+		}
+		skin[idx] = fdc
+	}
+}
+
 func loadSkin(name string, width, height int32, buf io.Reader) (*texture.Texture, *texture.Texture, error) {
-	// TODO: FloodFillSkin
 	data := make([]byte, int64(width)*int64(height))
 	if _, err := io.ReadFull(buf, data); err != nil {
 		return nil, nil, err
 	}
+	floodFillSkin(data, int(width), int(height))
 	if fullBright(data) {
 		fbtn := name + "_glow"
 		fbtf := texture.TexPrefPad | texture.TexPrefFullBright
