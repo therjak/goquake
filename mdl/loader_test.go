@@ -438,6 +438,12 @@ func TestModelPose(t *testing.T) {
 	if got := empty.Pose(0, 1.0); got != 0 {
 		t.Fatalf("empty.Pose(0, 1.0) = %d, want 0", got)
 	}
+	if got := empty.PoseCount(); got != 0 {
+		t.Fatalf("empty.PoseCount() = %d, want 0", got)
+	}
+	if got := mod.PoseCount(); got != 7 {
+		t.Fatalf("mod.PoseCount() = %d, want 7", got)
+	}
 }
 
 func TestANormalRounding(t *testing.T) {

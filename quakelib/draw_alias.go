@@ -93,6 +93,7 @@ func (l *lerpData) setupAliasFrame(e *Entity, m *mdl.Model) {
 	if len(m.Frames) == 0 {
 		return
 	}
+	poseCount := m.PoseCount()
 	frame := e.Frame
 	if frame >= len(m.Frames) || frame < 0 {
 		frame = 0
@@ -102,6 +103,15 @@ func (l *lerpData) setupAliasFrame(e *Entity, m *mdl.Model) {
 
 	numPoses := f.NumPoses
 	poseNum := m.Pose(frame, cl.time+float64(e.SyncBase))
+	if poseCount > 0 {
+		if e.CurrentPose < 0 || e.CurrentPose >= poseCount {
+			e.LerpStart = 0
+			e.PreviousPose = poseNum
+			e.CurrentPose = poseNum
+		} else if e.PreviousPose < 0 || e.PreviousPose >= poseCount {
+			e.PreviousPose = e.CurrentPose
+		}
+	}
 	if e.LerpFlags&lerpResetAnim != 0 {
 		e.LerpStart = 0
 		e.PreviousPose = poseNum
@@ -285,6 +295,12 @@ func calcShadeVector(e *Entity) vec.Vec3 {
 
 func drawAliasFrame(m *mdl.Model, ld *lerpData, tx, fb *texture.Texture, e *Entity, alpha float32, mv, p qUniform, useTranslate bool, top, bottom int) {
 	if m.VertexArrayBuffer == nil || m.VertexElementArrayBuffer == nil {
+		return
+	}
+	poseCount := m.PoseCount()
+	if m.VerticeCount <= 0 || poseCount <= 0 ||
+		ld.pose1 < 0 || ld.pose1 >= poseCount ||
+		ld.pose2 < 0 || ld.pose2 >= poseCount {
 		return
 	}
 	defer textureManager.SelectTextureUnit(gl.TEXTURE0)

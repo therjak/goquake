@@ -105,6 +105,18 @@ func (q *Model) AddFlag(f int) {
 	q.flags |= f
 }
 
+// PoseCount returns the total number of poses across all frames of the model.
+func (q *Model) PoseCount() int {
+	if q.poseCount > 0 {
+		return int(q.poseCount)
+	}
+	if len(q.Frames) == 0 {
+		return 0
+	}
+	last := q.Frames[len(q.Frames)-1]
+	return last.FirstPose + last.NumPoses
+}
+
 func loadM(name string, file filesystem.File) ([]qm.Model, error) {
 	mod, err := load(name, file)
 	if err != nil {
