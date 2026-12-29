@@ -754,28 +754,40 @@ func TestResolveInitVideoMode(t *testing.T) {
 
 func TestMenuItemVerticalSyncRespectsSwapControl(t *testing.T) {
 	origSwapControl := glSwapControl
-	origBuf := cmdBuf
+	origVSync := cvars.VideoVerticalSync.String()
+	origChanged := videoChanged
 	t.Cleanup(func() {
 		glSwapControl = origSwapControl
-		cmdBuf = origBuf
+		cvars.VideoVerticalSync.SetByString(origVSync)
+		videoChanged = origChanged
 	})
 
 	item := &MenuItemVerticalSync{}
 
+	cvars.VideoVerticalSync.SetByString("0")
+	videoChanged = false
 	glSwapControl = false
-	cmdBuf = cbuf.CommandBuffer{}
 	item.Left()
 	item.Right()
 	item.Enter()
-	if got := string(cmdBuf.Buf()); got != "" {
-		t.Fatalf("expected no commands when glSwapControl=false, got %q", got)
+	if cvars.VideoVerticalSync.Bool() {
+		t.Fatalf("expected vid_vsync unchanged when glSwapControl=false")
+	}
+	if videoChanged {
+		t.Fatalf("expected videoChanged=false when glSwapControl=false")
 	}
 
 	glSwapControl = true
-	cmdBuf = cbuf.CommandBuffer{}
 	item.Enter()
-	if got := string(cmdBuf.Buf()); got != "toggle vid_vsync\n" {
-		t.Fatalf("expected toggle command when glSwapControl=true, got %q", got)
+	if !cvars.VideoVerticalSync.Bool() {
+		t.Fatalf("expected vid_vsync=true after toggle when glSwapControl=true")
+	}
+	if !videoChanged {
+		t.Fatalf("expected videoChanged=true after toggle")
+	}
+	item.Right()
+	if cvars.VideoVerticalSync.Bool() {
+		t.Fatalf("expected vid_vsync=false after second toggle")
 	}
 }
 
@@ -841,11 +853,22 @@ func TestVideoMenuAcceptAndLeaveSyncCvars(t *testing.T) {
 	// MenuItemVideoAccept applies valid mode and exits menu.
 	cvars.VideoWidth.SetByString("1920")
 	cvars.VideoHeight.SetByString("1080")
+	(&MenuItemFullscreen{}).Enter()
+	(&MenuItemVerticalSync{}).Enter()
 	(&MenuItemVideoAccept{}).Enter()
 	if qmenu.state != menu.None || keyDestination != keys.Game {
 		t.Errorf("after valid accept: menu=%d dest=%v, want None/Game", qmenu.state, keyDestination)
 	}
 	if w, h := fw.Size(); w != 1920 || h != 1080 {
 		t.Errorf("window size = %dx%d, want 1920x1080", w, h)
+	}
+	if !fw.Fullscreen() {
+		t.Errorf("Fullscreen() = false after same-frame toggle + accept, want true")
+	}
+	if !fw.VSync() {
+		t.Errorf("VSync() = false after same-frame toggle + accept, want true")
+	}
+	if videoChanged {
+		t.Errorf("videoChanged = true after valid accept, want false")
 	}
 }

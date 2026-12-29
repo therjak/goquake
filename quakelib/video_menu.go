@@ -82,9 +82,13 @@ func (m *MenuItemResolution) Draw() {
 
 type MenuItemFullscreen struct{ qMenuItem }
 
-func (m *MenuItemFullscreen) Left()  { cmdBuf.AddText("toggle vid_fullscreen\n") }
-func (m *MenuItemFullscreen) Right() { cmdBuf.AddText("toggle vid_fullscreen\n") }
-func (m *MenuItemFullscreen) Enter() { cmdBuf.AddText("toggle vid_fullscreen\n") }
+func (m *MenuItemFullscreen) toggle() {
+	cvars.VideoFullscreen.SetByString(b2s(!cvars.VideoFullscreen.Bool()))
+}
+
+func (m *MenuItemFullscreen) Left()  { m.toggle() }
+func (m *MenuItemFullscreen) Right() { m.toggle() }
+func (m *MenuItemFullscreen) Enter() { m.toggle() }
 func (m *MenuItemFullscreen) Draw() {
 	drawString(16, m.Y, "        Fullscreen")
 	drawCheckbox(184, m.Y, cvars.VideoFullscreen.Value() != 0)
@@ -96,7 +100,7 @@ func (m *MenuItemVerticalSync) toggle() {
 	if !glSwapControl {
 		return
 	}
-	cmdBuf.AddText("toggle vid_vsync\n")
+	cvars.VideoVerticalSync.SetByString(b2s(!cvars.VideoVerticalSync.Bool()))
 }
 
 func (m *MenuItemVerticalSync) Left()  { m.toggle() }
