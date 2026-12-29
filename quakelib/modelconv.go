@@ -90,6 +90,9 @@ func loadTextures(m model.Model) {
 		}
 		for _, t := range mt.FBTextures {
 			for _, st := range t {
+				if st == nil {
+					continue
+				}
 				textureManager.addActiveTexture(st)
 				textureManager.loadIndexed(st, st.Data)
 			}
