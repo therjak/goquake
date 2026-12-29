@@ -32,6 +32,7 @@ func NewSpriteDrawer() (*qSpriteDrawer, error) {
 		2, 3, 0,
 	}
 	d.vao = glh.NewVertexArray()
+	d.vao.Bind()
 	d.vbo = glh.NewBuffer(glh.ArrayBuffer)
 	d.ebo = glh.NewBuffer(glh.ElementArrayBuffer)
 	d.ebo.Bind()
