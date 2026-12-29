@@ -78,6 +78,17 @@ type lerpData struct {
 	angles vec.Vec3
 }
 
+func lerpBlend(elapsed, duration float64) float64 {
+	if !(duration > 0) {
+		return 1
+	}
+	b := elapsed / duration
+	if math.IsNaN(b) {
+		return 1
+	}
+	return qmath.Clamp(0, b, 1)
+}
+
 func (l *lerpData) setupAliasFrame(e *Entity, m *mdl.Model) {
 	if len(m.Frames) == 0 {
 		return
@@ -109,11 +120,11 @@ func (l *lerpData) setupAliasFrame(e *Entity, m *mdl.Model) {
 		}
 	}
 	if cvars.RLerpModels.Bool() && !(cvars.RLerpModels.Value() != 2 && m.Flags()&mdl.NoLerp != 0) {
+		duration := e.LerpTime
 		if e.LerpFlags&lerpFinish != 0 && numPoses == 1 {
-			l.blend = qmath.Clamp(0, (cl.time-e.LerpStart)/(e.LerpFinish-e.LerpStart), 1)
-		} else {
-			l.blend = qmath.Clamp(0, (cl.time-e.LerpStart)/e.LerpTime, 1)
+			duration = e.LerpFinish - e.LerpStart
 		}
+		l.blend = lerpBlend(cl.time-e.LerpStart, duration)
 		l.pose1 = e.PreviousPose
 		l.pose2 = e.CurrentPose
 	} else {
@@ -140,13 +151,11 @@ func (l *lerpData) setupEntityTransform(e *Entity) {
 	}
 
 	if cvars.RLerpMove.Bool() && e.LerpFlags&lerpMoveStep != 0 {
-		blend := cl.time - e.MoveLerpStart
+		duration := 0.1
 		if e.LerpFlags&lerpFinish != 0 {
-			blend /= e.LerpFinish - e.MoveLerpStart
-		} else {
-			blend /= 0.1
+			duration = e.LerpFinish - e.MoveLerpStart
 		}
-		blend = qmath.Clamp(0, blend, 1)
+		blend := lerpBlend(cl.time-e.MoveLerpStart, duration)
 
 		d := vec.Sub(e.CurrentOrigin, e.PreviousOrigin)
 		l.origin = vec.FMA(e.PreviousOrigin, float32(blend), d)
