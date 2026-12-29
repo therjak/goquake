@@ -83,16 +83,11 @@ func (l *lerpData) setupAliasFrame(e *Entity, m *mdl.Model) {
 	if frame >= len(m.Frames) || frame < 0 {
 		frame = 0
 	}
-	poseNum := 0
-	for i := 0; i < frame; i++ {
-		f := &m.Frames[i]
-		poseNum += len(f.Group)
-	}
 	f := &m.Frames[frame]
-	fg := &f.Group
+	poseNum := f.FirstPose
 	e.LerpTime = float64(f.Interval)
 
-	numPoses := len(*fg)
+	numPoses := f.NumPoses
 	if numPoses > 1 {
 		t := cl.time + float64(e.SyncBase)
 		poseNum += int(t/e.LerpTime) % numPoses
