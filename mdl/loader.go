@@ -166,6 +166,9 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 	if h.Version != aliasVersion {
 		return nil, fmt.Errorf("%s has wrong version number (%d should be %d)", name, h.Version, aliasVersion)
 	}
+	if h.SkinWidth <= 0 || h.SkinHeight <= 0 {
+		return nil, fmt.Errorf("model %s has invalid skin dimensions: %dx%d", name, h.SkinWidth, h.SkinHeight)
+	}
 	if h.SkinHeight > 480 {
 		slog.Debug("model has a skin taller than 480", slog.String("name", name))
 	}
@@ -178,7 +181,10 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 	if h.TriangleCount <= 0 {
 		return nil, fmt.Errorf("model %s has no triangles", name)
 	}
-	if h.FrameCount < 1 {
+	if h.TriangleCount > MaxAliasTris {
+		return nil, fmt.Errorf("model %s has too many triangles", name)
+	}
+	if h.FrameCount < 1 || h.FrameCount > MaxAliasFrames {
 		return nil, fmt.Errorf("model %s has invalid # of frames: %d", name, h.FrameCount)
 	}
 	if h.SkinCount < 1 || h.SkinCount > 32 {
@@ -226,6 +232,9 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 			if err != nil {
 				return nil, err
 			}
+			if skinCount < 1 {
+				return nil, fmt.Errorf("model %s has invalid # of group skins: %d", name, skinCount)
+			}
 			// TODO: shouldn't we do something with this data?
 			skinInterval := make([]float32, skinCount)
 			if err := binary.Read(buf, binary.LittleEndian, &skinInterval); err != nil {
@@ -256,6 +265,11 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 	mod.triangles = make([]Triangle, len(triangles))
 	for i := range triangles {
 		t := &triangles[i]
+		for _, v := range t.Vertices {
+			if v < 0 || v >= h.VerticeCount {
+				return nil, fmt.Errorf("model %s has triangle vertex index out of bounds: %d", name, v)
+			}
+		}
 		mod.triangles[i] = Triangle{
 			FacesFront: t.FacesFront != 0,
 			Indices:    [3]int{int(t.Vertices[0]), int(t.Vertices[1]), int(t.Vertices[2])},
@@ -279,6 +293,9 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 				slog.Warn("TODO: ERR")
 				return nil, err
 			}
+			if fg.FrameCount < 1 || fg.FrameCount > MaxAliasFrames {
+				return nil, fmt.Errorf("model %s has invalid # of group frames: %d", name, fg.FrameCount)
+			}
 			groupFrames = fg.FrameCount
 			intervals := make([]float32, fg.FrameCount)
 			if err := binary.Read(buf, binary.LittleEndian, intervals); err != nil {
@@ -287,7 +304,9 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 			}
 			// This should be able to support variable frame rates. It does not look
 			// like any engine supports it but all just read the first.
-			fs[i].interval = intervals[0]
+			if intervals[0] > 0 {
+				fs[i].interval = intervals[0]
+			}
 		}
 		mod.poseCount += groupFrames
 		fs[i].fg = make([]frameGroup, groupFrames)
