@@ -167,6 +167,40 @@ func (q *Model) SkinFrame(skin int, t float64) int {
 	return idx
 }
 
+// Pose returns the pose index within the model's pose array for the given frame at time t.
+func (q *Model) Pose(frame int, t float64) int {
+	if len(q.Frames) == 0 {
+		return 0
+	}
+	if frame < 0 || frame >= len(q.Frames) {
+		frame = 0
+	}
+	f := &q.Frames[frame]
+	if f.NumPoses <= 1 {
+		return f.FirstPose
+	}
+	interval := float64(f.Interval)
+	if interval <= 0 || math.IsNaN(interval) || math.IsInf(interval, 0) {
+		interval = 0.1
+	}
+	fullInterval := interval * float64(f.NumPoses)
+	if fullInterval <= 0 || math.IsNaN(fullInterval) || math.IsInf(fullInterval, 0) {
+		return f.FirstPose
+	}
+	qVal := t / fullInterval
+	if math.IsNaN(qVal) || math.IsInf(qVal, 0) {
+		return f.FirstPose
+	}
+	rem := t - math.Floor(qVal)*fullInterval
+	offset := int(rem / interval)
+	if offset < 0 {
+		offset = 0
+	} else if offset >= f.NumPoses {
+		offset = f.NumPoses - 1
+	}
+	return f.FirstPose + offset
+}
+
 type Frame struct {
 	FirstPose int
 	NumPoses  int
