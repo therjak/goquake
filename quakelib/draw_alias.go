@@ -257,6 +257,7 @@ func (r *qRenderer) DrawAliasModel(e *Entity, model *mdl.Model) {
 		if playerNum >= 0 && playerNum < cl.maxClients {
 			if pt := getPlayerSkinTexture(tx); pt != nil {
 				tx = pt
+				fb = nil
 				s := &cl.scores[playerNum]
 				top = s.topColor
 				bottom = s.bottomColor
@@ -329,7 +330,11 @@ func drawAliasFrame(m *mdl.Model, ld *lerpData, tx, fb *texture.Texture, e *Enti
 	gl.Uniform1i(aliasDrawer.tex, 0)
 	gl.Uniform1i(aliasDrawer.fullBrightTex, 1)
 	var useFullBright int32
-	if fb != nil {
+	if useTranslate {
+		if cvars.GlFullBrights.Bool() {
+			useFullBright = 1
+		}
+	} else if fb != nil {
 		useFullBright = 1
 	}
 	gl.Uniform1i(aliasDrawer.useFullBright, useFullBright)
