@@ -382,6 +382,7 @@ func (w *Window) SetMode(m Mode) (_ bool, retErr error) {
 		glh.SetContextActive(true)
 		if supportsGLDebug() {
 			gl.DebugMessageCallback(debugCb, unsafe.Pointer(nil))
+			gl.Enable(gl.DEBUG_OUTPUT)
 		}
 	}
 	return createdContext, nil
