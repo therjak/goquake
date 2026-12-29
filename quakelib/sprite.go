@@ -24,6 +24,8 @@ type qSpriteDrawer struct {
 	projection int32
 	modelview  int32
 	alpha      int32
+	fogDensity int32
+	fogColor   int32
 }
 
 func NewSpriteDrawer() (*qSpriteDrawer, error) {
@@ -47,6 +49,8 @@ func NewSpriteDrawer() (*qSpriteDrawer, error) {
 	d.projection = d.prog.GetUniformLocation("projection")
 	d.modelview = d.prog.GetUniformLocation("modelview")
 	d.alpha = d.prog.GetUniformLocation("alpha")
+	d.fogDensity = d.prog.GetUniformLocation("FogDensity")
+	d.fogColor = d.prog.GetUniformLocation("FogColor")
 	return d, nil
 }
 
@@ -174,6 +178,8 @@ func (r *qRenderer) DrawSpriteModel(e *Entity, m *spr.Model) {
 	view.projection.SetAsUniform(spriteDrawer.projection)
 	view.modelView.SetAsUniform(spriteDrawer.modelview)
 	gl.Uniform1f(spriteDrawer.alpha, alpha)
+	gl.Uniform1f(spriteDrawer.fogDensity, fog.Density)
+	gl.Uniform4f(spriteDrawer.fogColor, fog.Color.R, fog.Color.G, fog.Color.B, 0)
 
 	gl.DrawElements(gl.TRIANGLES, 6, gl.UNSIGNED_INT, gl.PtrOffset(0))
 }
