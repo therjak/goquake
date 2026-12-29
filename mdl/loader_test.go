@@ -309,11 +309,21 @@ func TestLoadSkinGroup(t *testing.T) {
 			{0.65, 0}, // wraps around fullInterval=0.6 -> 0.05
 			{0.80, 1}, // wraps around -> 0.20
 			{-0.1, 2}, // negative time wraps to 0.5 -> frame 2
+			{-1e-18, 2},
+			{math.NaN(), 0},
+			{math.Inf(1), 0},
+			{math.Inf(-1), 0},
 		}
 		for _, fc := range frameCases {
 			if got := mod.SkinFrame(0, fc.t); got != fc.want {
 				t.Fatalf("SkinFrame(0, %v) = %d, want %d", fc.t, got, fc.want)
 			}
+		}
+		if got := mod.SkinFrame(-1, 0.2); got != 0 {
+			t.Fatalf("SkinFrame(-1, 0.2) = %d, want 0", got)
+		}
+		if got := mod.SkinFrame(99, 0.2); got != 0 {
+			t.Fatalf("SkinFrame(99, 0.2) = %d, want 0", got)
 		}
 	})
 
@@ -341,11 +351,38 @@ func TestLoadSkinGroup(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if got := mod.SkinFrame(0, 0.0); got != 0 {
-			t.Fatalf("SkinFrame(0, 0.0) = %d, want 0", got)
+		cases := []struct {
+			t    float64
+			want int
+		}{
+			{0.0, 0},
+			{0.15, 1},
+			{-0.05, 1},
+			{-1e-18, 1},
+			{math.NaN(), 0},
+			{math.Inf(1), 0},
+			{math.Inf(-1), 0},
+			{1e308, 0},
+			{-1e308, 0},
 		}
-		if got := mod.SkinFrame(0, 0.15); got != 1 {
-			t.Fatalf("SkinFrame(0, 0.15) = %d, want 1", got)
+		for _, tc := range cases {
+			if got := mod.SkinFrame(0, tc.t); got != tc.want {
+				t.Fatalf("SkinFrame(0, %v) = %d, want %d", tc.t, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("subnormal skin interval with huge time stays in bounds", func(t *testing.T) {
+		m := validTestMDL()
+		m.skinType = ALIAS_SKIN_GROUP
+		m.skinCount = 2
+		m.skinIntervals = []float32{math.SmallestNonzeroFloat32, math.SmallestNonzeroFloat32}
+		mod, err := load("tinyiv.mdl", m.encode(t))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := mod.SkinFrame(0, 1e300); got != 0 {
+			t.Fatalf("SkinFrame(0, 1e300) = %d, want 0", got)
 		}
 	})
 }
