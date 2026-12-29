@@ -18,7 +18,6 @@ import (
 	"goquake/filesystem"
 	"goquake/image"
 	"goquake/keys"
-	"goquake/window"
 
 	"github.com/go-gl/gl/v4.6-core/gl"
 )
@@ -563,7 +562,7 @@ func (scr *qScreen) Update() error {
 		postProcessGammaContrast(gamma, contrast)
 	}
 
-	window.EndRendering()
+	endWindowRendering()
 	return nil
 }
 

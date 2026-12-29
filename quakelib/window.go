@@ -2,7 +2,7 @@
 package quakelib
 
 import (
-	"fmt"
+	"errors"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -19,9 +19,24 @@ import (
 	"goquake/window"
 
 	"github.com/go-gl/gl/v4.6-core/gl"
-
-	"github.com/veandco/go-sdl2/sdl"
 )
+
+type videoWindow interface {
+	SetMode(m window.Mode) (createdContext bool, err error)
+	Size() (int, int)
+	Fullscreen() bool
+	DesktopFullscreen() bool
+	VSync() bool
+	SetVSync(enabled bool) bool
+	BPP() int
+	Minimized() bool
+	InputFocus() bool
+	DisplayModes() []window.DisplayMode
+	DesktopMode() (window.DisplayMode, error)
+	SetSkipUpdates(skip bool)
+	EndRendering()
+	Shutdown()
+}
 
 type videoState struct {
 	width             int32
@@ -33,6 +48,13 @@ type videoState struct {
 }
 
 var (
+	vidWindow        videoWindow
+	newVideoWindow   = func() (videoWindow, error) { return window.New() }
+	screenUpdateSize = func(w, h int) { screen.UpdateSize(w, h) }
+	modalMessageFunc = func(msg string, timeout time.Duration) (bool, error) {
+		return screen.ModalMessage(msg, timeout)
+	}
+
 	videoChanged     = false
 	glSwapControl    = false
 	videoInitialized = false
@@ -40,7 +62,28 @@ var (
 	activeVideoState videoState
 )
 
+func pollWindowState() windowState {
+	if vidWindow == nil {
+		return windowState{}
+	}
+	minimized := vidWindow.Minimized()
+	vidWindow.SetSkipUpdates(minimized)
+	return windowState{
+		focused:   vidWindow.InputFocus(),
+		minimized: minimized,
+	}
+}
+
+func endWindowRendering() {
+	if vidWindow != nil {
+		vidWindow.EndRendering()
+	}
+}
+
 func videoSetMode(width, height int32, fullscreen bool) error {
+	if vidWindow == nil {
+		return errors.New("video window not initialized")
+	}
 	temp := screen.disabled
 	screen.disabled = true
 	defer func() {
@@ -50,106 +93,64 @@ func videoSetMode(width, height int32, fullscreen bool) error {
 	borderless := cvars.VideoBorderLess.Bool()
 	desktopFullscreen := cvars.VideoDesktopFullscreen.Bool()
 
-	if err := window.SetMode(window.Mode{
+	createdContext, err := vidWindow.SetMode(window.Mode{
 		Width:             width,
 		Height:            height,
 		Fullscreen:        fullscreen,
 		FSAA:              int(cvars.VideoFsaa.Value()),
 		Borderless:        borderless,
 		DesktopFullscreen: desktopFullscreen,
-	}); err != nil {
+	})
+	if err != nil {
 		return err
 	}
-	// setupGLState should get called whenever a new gl context gets created
-	// and window.SetMode could have created a context
-	// TODO: This window stuff needs a cleanup.
-	setupGLState()
-	w, h := window.Size()
-	screen.UpdateSize(w, h)
-
-	glSwapControl = true
-	vsync := func() int {
-		if cvars.VideoVerticalSync.Value() == 0 {
-			return 0
-		}
-		return 1
-	}()
-	if err := sdl.GLSetSwapInterval(vsync); err != nil {
-		glSwapControl = false
+	if createdContext {
+		setupGLState()
 	}
+	w, h := vidWindow.Size()
+	screenUpdateSize(w, h)
+
+	glSwapControl = vidWindow.SetVSync(cvars.VideoVerticalSync.Bool())
 	screen.numPages = 2
 
-	modestate = func() int {
-		if window.Fullscreen() {
-			return MS_FULLSCREEN
-		}
-		return MS_WINDOWED
-	}()
+	if vidWindow.Fullscreen() {
+		modestate = MS_FULLSCREEN
+	} else {
+		modestate = MS_WINDOWED
+	}
 
 	stateW, stateH := width, height
-	if !window.DesktopFullscreen() {
+	if !vidWindow.DesktopFullscreen() {
 		stateW, stateH = int32(w), int32(h)
 	}
 	activeVideoState = videoState{
 		width:             stateW,
 		height:            stateH,
-		fullscreen:        window.Fullscreen(),
-		vsync:             window.VSync(),
+		fullscreen:        vidWindow.Fullscreen(),
+		vsync:             vidWindow.VSync(),
 		borderless:        borderless,
 		desktopFullscreen: desktopFullscreen,
 	}
 
 	Key_ClearStates()
 
-	screen.RecalcViewRect()
 	videoChanged = true
 	return nil
 }
 
-type DisplayMode struct {
-	Width  int32
-	Height int32
-}
+type DisplayMode = window.DisplayMode
 
 var (
-	// sorted alphabetically by width, height
+	// sorted descending by width, height
 	availableDisplayModes []DisplayMode
 )
 
 func updateAvailableDisplayModes() {
-	const display = 0
-	availableDisplayModes = availableDisplayModes[:0]
-	// SDL says the returned modes are ordered by width,height,bpp,...
-	num, err := sdl.GetNumDisplayModes(display)
-	if err != nil {
+	if vidWindow == nil {
+		availableDisplayModes = nil
 		return
 	}
-	for i := range num {
-		mode, err := sdl.GetDisplayMode(display, i)
-		if err != nil {
-			continue
-		}
-		addMode(mode.W, mode.H)
-	}
-}
-
-func appendMode(w, h int32) {
-	availableDisplayModes = append(availableDisplayModes,
-		DisplayMode{
-			Width:  w,
-			Height: h,
-		})
-}
-
-func addMode(w, h int32) {
-	if len(availableDisplayModes) == 0 {
-		appendMode(w, h)
-		return
-	}
-	last := availableDisplayModes[len(availableDisplayModes)-1]
-	if last.Width != w || last.Height != h {
-		appendMode(w, h)
-	}
+	availableDisplayModes = vidWindow.DisplayModes()
 }
 
 func hasDisplayMode(width, height int32) bool {
@@ -216,8 +217,8 @@ func handleWindowResize(w, h int) {
 	if !shouldApplyWindowResize(w, h, screen.Width(), screen.Height()) {
 		return
 	}
-	screen.UpdateSize(w, h)
-	if window.Get() != nil && !window.DesktopFullscreen() {
+	screenUpdateSize(w, h)
+	if vidWindow != nil && !vidWindow.DesktopFullscreen() {
 		activeVideoState.width = int32(w)
 		activeVideoState.height = int32(h)
 	}
@@ -236,10 +237,10 @@ func checkDisplayMode(width, height int32, fullscreen bool) bool {
 }
 
 func toggleFullScreen() {
-	if window.Get() == nil {
+	if vidWindow == nil {
 		return
 	}
-	wantFullscreen := !window.Fullscreen()
+	wantFullscreen := !vidWindow.Fullscreen()
 	width := int32(cvars.VideoWidth.Value())
 	height := int32(cvars.VideoHeight.Value())
 
@@ -282,14 +283,14 @@ func init() {
 }
 
 func syncVideoCvars() {
-	if window.Get() != nil {
-		if !window.DesktopFullscreen() {
-			w, h := window.Size()
+	if vidWindow != nil {
+		if !vidWindow.DesktopFullscreen() {
+			w, h := vidWindow.Size()
 			cvars.VideoWidth.SetByString(strconv.FormatInt(int64(w), 10))
 			cvars.VideoHeight.SetByString(strconv.FormatInt(int64(h), 10))
 		}
-		cvars.VideoFullscreen.SetByString(b2s(window.Fullscreen()))
-		cvars.VideoVerticalSync.SetByString(b2s(window.VSync()))
+		cvars.VideoFullscreen.SetByString(b2s(vidWindow.Fullscreen()))
+		cvars.VideoVerticalSync.SetByString(b2s(vidWindow.VSync()))
 		cvars.VideoBorderLess.SetByString(b2s(activeVideoState.borderless))
 		cvars.VideoDesktopFullscreen.SetByString(b2s(activeVideoState.desktopFullscreen))
 	}
@@ -307,15 +308,13 @@ func applyVideoStateToCvars(s videoState) {
 }
 
 func describeCurrentMode(_ cbuf.Arguments) error {
-	if window.Get() != nil {
-		w, h := window.Size()
-		fs := func() string {
-			if window.Fullscreen() {
-				return "fullscreen"
-			}
-			return "windowed"
-		}()
-		conlog.Printf("%dx%dx%d %s\n", w, h, window.BPP(), fs)
+	if vidWindow != nil {
+		w, h := vidWindow.Size()
+		fs := "windowed"
+		if vidWindow.Fullscreen() {
+			fs = "fullscreen"
+		}
+		conlog.Printf("%dx%dx%d %s\n", w, h, vidWindow.BPP(), fs)
 	}
 	return nil
 }
@@ -377,7 +376,7 @@ func vidTest(_ cbuf.Arguments) error {
 		return nil
 	}
 
-	ok, err := screen.ModalMessage("Would you like to keep this\nvideo mode? (y/n)\n", time.Second*5)
+	ok, err := modalMessageFunc("Would you like to keep this\nvideo mode? (y/n)\n", time.Second*5)
 	if err != nil {
 		return err
 	}
@@ -401,8 +400,10 @@ func videoShutdown() {
 	inputDeactivate(true) // from IN_Shutdown
 	if videoInitialized {
 		videoInitialized = false
-		window.Shutdown()
-		sdl.QuitSubSystem(sdl.INIT_VIDEO)
+		if vidWindow != nil {
+			vidWindow.Shutdown()
+			vidWindow = nil
+		}
 	}
 }
 
@@ -517,18 +518,21 @@ func readEarlyVideoCvars() {
 }
 
 func videoInit() (retErr error) {
-	if err := sdl.InitSubSystem(sdl.INIT_VIDEO); err != nil {
-		return fmt.Errorf("Couldn't init SDL video: %v", err)
+	w, err := newVideoWindow()
+	if err != nil {
+		return err
 	}
+	vidWindow = w
 	defer func() {
 		if retErr != nil {
-			window.Shutdown()
-			sdl.QuitSubSystem(sdl.INIT_VIDEO)
+			vidWindow.Shutdown()
+			vidWindow = nil
 		}
 	}()
-	mode, err := sdl.GetDesktopDisplayMode(0) // TODO: fix multi monitor support
+
+	mode, err := vidWindow.DesktopMode()
 	if err != nil {
-		return fmt.Errorf("Could not get desktop display mode: %w", err)
+		return err
 	}
 
 	readEarlyVideoCvars()
@@ -539,8 +543,8 @@ func videoInit() (retErr error) {
 	fullscreen := cvars.VideoFullscreen.Bool()
 
 	if cmdl.Current() {
-		width = mode.W
-		height = mode.H
+		width = mode.Width
+		height = mode.Height
 		fullscreen = true
 	} else {
 		clWidth := cmdl.Width()
@@ -573,12 +577,11 @@ func videoInit() (retErr error) {
 		height = 480
 		fullscreen = false
 	}
+
 	if err := videoSetMode(width, height, fullscreen); err != nil {
 		return err
 	}
 	videoInitialized = true
-
-	window.InitIcon()
 
 	// QuakeSpasm: current vid settings should override config file settings.
 	// so we have to lock the vid mode from now until after all config files are
@@ -593,21 +596,10 @@ func videoInit() (retErr error) {
 
 func checkVSync() {
 	if !glSwapControl {
-		slog.Warn("vertical sync not supported (SDL_GL_SetSwapInterval failed)\n")
+		slog.Warn("vertical sync not supported")
 		return
 	}
-	i, _ := sdl.GLGetSwapInterval()
-	wantVSync := cvars.VideoVerticalSync.Bool()
-	switch {
-	case i == -1:
-		glSwapControl = false
-		slog.Warn("vertical sync not supported (SDL_GL_GetSwapInterval failed)")
-	case i == 0 && wantVSync, i == 1 && !wantVSync:
-		glSwapControl = false
-		slog.Warn("vertical sync not supported (swap_control doesn't match vid_vsync)")
-	default:
-		slog.Info("FOUND: SDL_GL_SetSwapInterval")
-	}
+	slog.Info("FOUND: SDL_GL_SetSwapInterval")
 }
 
 func printGLInfo() {

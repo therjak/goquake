@@ -24,7 +24,6 @@ import (
 	"goquake/protocol"
 	"goquake/server"
 	"goquake/wad"
-	"goquake/window"
 
 	"github.com/gopxl/mainthread/v2"
 )
@@ -198,14 +197,7 @@ type windowState struct {
 }
 
 func runWindow() {
-	st := mainthread.CallVal(func() windowState {
-		minimized := window.Minimized()
-		window.SetSkipUpdates(minimized)
-		return windowState{
-			focused:   window.InputFocus(),
-			minimized: minimized,
-		}
-	})
+	st := mainthread.CallVal(pollWindowState)
 	// If we have no input focus at all, sleep a bit
 	if !st.focused || cl.paused {
 		time.Sleep(16 * time.Millisecond)

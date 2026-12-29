@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"goquake/cbuf"
 	"goquake/cvar"
@@ -13,6 +14,7 @@ import (
 	"goquake/filesystem"
 	kc "goquake/keycode"
 	"goquake/keys"
+	"goquake/window"
 )
 
 func TestApplyEarlyCvars(t *testing.T) {
@@ -132,47 +134,6 @@ func TestReadEarlyVideoCvarsPrecedence(t *testing.T) {
 	}
 	if got := cvars.VideoFsaa.String(); got != "4" {
 		t.Errorf("vid_fsaa = %q, want %q", got, "4")
-	}
-}
-
-func TestAddModeDeduplicatesExactMatchesOnly(t *testing.T) {
-	prev := append([]DisplayMode(nil), availableDisplayModes...)
-	t.Cleanup(func() {
-		availableDisplayModes = prev
-	})
-	availableDisplayModes = nil
-
-	inputs := []DisplayMode{
-		{1920, 1200},
-		{1920, 1200}, // duplicate (e.g. different refresh rate)
-		{1920, 1080}, // same width, different height
-		{1440, 900},
-		{1280, 1024},
-		{1280, 960},  // same width, different height
-		{1280, 720},  // same width, different height
-		{1280, 720},  // duplicate
-		{960, 720},   // different width, same height
-	}
-	for _, m := range inputs {
-		addMode(m.Width, m.Height)
-	}
-
-	want := []DisplayMode{
-		{1920, 1200},
-		{1920, 1080},
-		{1440, 900},
-		{1280, 1024},
-		{1280, 960},
-		{1280, 720},
-		{960, 720},
-	}
-	if len(availableDisplayModes) != len(want) {
-		t.Fatalf("len(availableDisplayModes) = %d, want %d (%v)", len(availableDisplayModes), len(want), availableDisplayModes)
-	}
-	for i := range want {
-		if availableDisplayModes[i] != want[i] {
-			t.Errorf("availableDisplayModes[%d] = %v, want %v", i, availableDisplayModes[i], want[i])
-		}
 	}
 }
 
@@ -401,5 +362,269 @@ func TestFocusLostClearsHeldKeys(t *testing.T) {
 
 	if keyDown[kc.ALT] || keyDown[kc.KeyCode('w')] {
 		t.Fatalf("expected held keys to be cleared on focus loss")
+	}
+}
+
+type fakeVideoWindow struct {
+	mode          window.Mode
+	width, height int
+	desktopW      int
+	desktopH      int
+	vsync         bool
+	vsyncOK       bool
+	bpp           int
+	minimized     bool
+	focused       bool
+	skipUpdates   bool
+	modes         []window.DisplayMode
+	setModeCalls  int
+	swapCalls     int
+	shutdownCalls int
+}
+
+func (f *fakeVideoWindow) SetMode(m window.Mode) (bool, error) {
+	f.setModeCalls++
+	f.mode = m
+	if m.Fullscreen && m.DesktopFullscreen && f.desktopW > 0 && f.desktopH > 0 {
+		f.width, f.height = f.desktopW, f.desktopH
+	} else {
+		f.width, f.height = int(m.Width), int(m.Height)
+	}
+	return false, nil
+}
+
+func (f *fakeVideoWindow) Size() (int, int)        { return f.width, f.height }
+func (f *fakeVideoWindow) Fullscreen() bool        { return f.mode.Fullscreen }
+func (f *fakeVideoWindow) DesktopFullscreen() bool { return f.mode.Fullscreen && f.mode.DesktopFullscreen }
+func (f *fakeVideoWindow) VSync() bool             { return f.vsync }
+func (f *fakeVideoWindow) SetVSync(enabled bool) bool {
+	if !f.vsyncOK {
+		return false
+	}
+	f.vsync = enabled
+	return true
+}
+func (f *fakeVideoWindow) BPP() int                       { return f.bpp }
+func (f *fakeVideoWindow) Minimized() bool                { return f.minimized }
+func (f *fakeVideoWindow) InputFocus() bool               { return f.focused }
+func (f *fakeVideoWindow) DisplayModes() []window.DisplayMode { return f.modes }
+func (f *fakeVideoWindow) DesktopMode() (window.DisplayMode, error) {
+	return window.DisplayMode{Width: int32(f.desktopW), Height: int32(f.desktopH)}, nil
+}
+func (f *fakeVideoWindow) SetSkipUpdates(skip bool) { f.skipUpdates = skip }
+func (f *fakeVideoWindow) EndRendering() {
+	if !f.skipUpdates {
+		f.swapCalls++
+	}
+}
+func (f *fakeVideoWindow) Shutdown() { f.shutdownCalls++ }
+
+func setupFakeVideoWindow(t *testing.T, fw *fakeVideoWindow) {
+	t.Helper()
+	origWin := vidWindow
+	origUpdateSize := screenUpdateSize
+	origModal := modalMessageFunc
+	origModes := availableDisplayModes
+	origLocked := videoLocked
+	origChanged := videoChanged
+	origSwapControl := glSwapControl
+	origState := activeVideoState
+	origModestate := modestate
+	origScreenW, origScreenH, origNumPages := screen.width, screen.height, screen.numPages
+	origVals := map[*cvar.Cvar]string{
+		cvars.VideoBorderLess:        cvars.VideoBorderLess.String(),
+		cvars.VideoDesktopFullscreen: cvars.VideoDesktopFullscreen.String(),
+		cvars.VideoFullscreen:        cvars.VideoFullscreen.String(),
+		cvars.VideoHeight:            cvars.VideoHeight.String(),
+		cvars.VideoVerticalSync:      cvars.VideoVerticalSync.String(),
+		cvars.VideoWidth:             cvars.VideoWidth.String(),
+	}
+
+	vidWindow = fw
+	availableDisplayModes = fw.modes
+	screenUpdateSize = func(w, h int) {
+		screen.width = w
+		screen.height = h
+	}
+	videoLocked = false
+	videoChanged = false
+
+	t.Cleanup(func() {
+		vidWindow = origWin
+		screenUpdateSize = origUpdateSize
+		modalMessageFunc = origModal
+		availableDisplayModes = origModes
+		videoLocked = origLocked
+		glSwapControl = origSwapControl
+		activeVideoState = origState
+		modestate = origModestate
+		screen.width = origScreenW
+		screen.height = origScreenH
+		screen.numPages = origNumPages
+		for cv, v := range origVals {
+			cv.SetByString(v)
+		}
+		videoChanged = origChanged
+	})
+}
+
+func TestVidTestRevertsAllSettingsOnReject(t *testing.T) {
+	fw := &fakeVideoWindow{
+		desktopW: 1920,
+		desktopH: 1080,
+		vsyncOK:  true,
+		bpp:      32,
+		modes: []window.DisplayMode{
+			{Width: 1920, Height: 1080},
+			{Width: 1280, Height: 720},
+		},
+	}
+	setupFakeVideoWindow(t, fw)
+
+	// Start in 800x600 windowed, vsync off, borderless off, desktopfullscreen off.
+	cvars.VideoWidth.SetByString("800")
+	cvars.VideoHeight.SetByString("600")
+	cvars.VideoFullscreen.SetByString("0")
+	cvars.VideoVerticalSync.SetByString("0")
+	cvars.VideoBorderLess.SetByString("0")
+	cvars.VideoDesktopFullscreen.SetByString("0")
+	videoChanged = true
+	if applied, err := vidRestart(); err != nil || !applied {
+		t.Fatalf("initial vidRestart() = (%v, %v), want (true, nil)", applied, err)
+	}
+
+	// Propose changing all settings and reject the modal prompt.
+	cvars.VideoWidth.SetByString("1280")
+	cvars.VideoHeight.SetByString("720")
+	cvars.VideoFullscreen.SetByString("1")
+	cvars.VideoVerticalSync.SetByString("1")
+	cvars.VideoBorderLess.SetByString("1")
+	cvars.VideoDesktopFullscreen.SetByString("1")
+
+	prompted := false
+	modalMessageFunc = func(_ string, _ time.Duration) (bool, error) {
+		prompted = true
+		return false, nil
+	}
+
+	if err := vidTest(cbuf.Arguments{}); err != nil {
+		t.Fatalf("vidTest() error: %v", err)
+	}
+	if !prompted {
+		t.Fatalf("expected modal confirmation prompt")
+	}
+
+	if w, h := fw.Size(); w != 800 || h != 600 {
+		t.Errorf("window size = %dx%d, want 800x600", w, h)
+	}
+	if fw.Fullscreen() {
+		t.Errorf("Fullscreen() = true, want false")
+	}
+	if fw.VSync() {
+		t.Errorf("VSync() = true, want false")
+	}
+	if fw.mode.Borderless {
+		t.Errorf("Borderless = true, want false")
+	}
+	if fw.mode.DesktopFullscreen {
+		t.Errorf("DesktopFullscreen = true, want false")
+	}
+	if got := cvars.VideoVerticalSync.String(); got != "0" {
+		t.Errorf("vid_vsync = %q, want %q", got, "0")
+	}
+	if got := cvars.VideoBorderLess.String(); got != "0" {
+		t.Errorf("vid_borderless = %q, want %q", got, "0")
+	}
+	if got := cvars.VideoDesktopFullscreen.String(); got != "0" {
+		t.Errorf("vid_desktopfullscreen = %q, want %q", got, "0")
+	}
+}
+
+func TestSyncVideoCvarsPreservesSizeInDesktopFullscreen(t *testing.T) {
+	fw := &fakeVideoWindow{
+		desktopW: 2560,
+		desktopH: 1440,
+		vsyncOK:  true,
+		bpp:      32,
+	}
+	setupFakeVideoWindow(t, fw)
+
+	cvars.VideoWidth.SetByString("1024")
+	cvars.VideoHeight.SetByString("768")
+	cvars.VideoFullscreen.SetByString("1")
+	cvars.VideoDesktopFullscreen.SetByString("1")
+	videoChanged = true
+
+	if applied, err := vidRestart(); err != nil || !applied {
+		t.Fatalf("vidRestart() = (%v, %v), want (true, nil)", applied, err)
+	}
+
+	if w, h := fw.Size(); w != 2560 || h != 1440 {
+		t.Errorf("window size = %dx%d, want 2560x1440", w, h)
+	}
+	if got := cvars.VideoWidth.String(); got != "1024" {
+		t.Errorf("vid_width = %q, want %q (should preserve windowed size)", got, "1024")
+	}
+	if got := cvars.VideoHeight.String(); got != "768" {
+		t.Errorf("vid_height = %q, want %q (should preserve windowed size)", got, "768")
+	}
+}
+
+func TestToggleFullScreenWithFakeWindow(t *testing.T) {
+	fw := &fakeVideoWindow{
+		desktopW: 1920,
+		desktopH: 1080,
+		vsyncOK:  true,
+		bpp:      32,
+		modes:    []window.DisplayMode{{Width: 1280, Height: 720}},
+	}
+	setupFakeVideoWindow(t, fw)
+
+	cvars.VideoWidth.SetByString("1280")
+	cvars.VideoHeight.SetByString("720")
+	cvars.VideoFullscreen.SetByString("0")
+	cvars.VideoDesktopFullscreen.SetByString("0")
+	videoChanged = true
+	if _, err := vidRestart(); err != nil {
+		t.Fatalf("vidRestart() error: %v", err)
+	}
+
+	toggleFullScreen()
+	if !fw.Fullscreen() || cvars.VideoFullscreen.String() != "1" {
+		t.Fatalf("expected fullscreen after first toggle, got fw=%v cvar=%q", fw.Fullscreen(), cvars.VideoFullscreen.String())
+	}
+
+	toggleFullScreen()
+	if fw.Fullscreen() || cvars.VideoFullscreen.String() != "0" {
+		t.Fatalf("expected windowed after second toggle, got fw=%v cvar=%q", fw.Fullscreen(), cvars.VideoFullscreen.String())
+	}
+}
+
+func TestVidRestartFailsWithoutWindow(t *testing.T) {
+	origWin := vidWindow
+	origW := cvars.VideoWidth.String()
+	origH := cvars.VideoHeight.String()
+	origFS := cvars.VideoFullscreen.String()
+	origLocked := videoLocked
+	origChanged := videoChanged
+	t.Cleanup(func() {
+		vidWindow = origWin
+		cvars.VideoWidth.SetByString(origW)
+		cvars.VideoHeight.SetByString(origH)
+		cvars.VideoFullscreen.SetByString(origFS)
+		videoLocked = origLocked
+		videoChanged = origChanged
+	})
+
+	vidWindow = nil
+	cvars.VideoWidth.SetByString("800")
+	cvars.VideoHeight.SetByString("600")
+	cvars.VideoFullscreen.SetByString("0")
+	videoLocked = false
+	videoChanged = true
+
+	applied, err := vidRestart()
+	if applied || err == nil {
+		t.Fatalf("vidRestart() = (%v, %v), want (false, non-nil error)", applied, err)
 	}
 }

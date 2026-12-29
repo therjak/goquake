@@ -179,3 +179,83 @@ func TestHasGLDebug(t *testing.T) {
 		})
 	}
 }
+
+func TestDedupeDisplayModes(t *testing.T) {
+	in := []DisplayMode{
+		{1920, 1200},
+		{1920, 1200}, // duplicate (e.g. different refresh rate)
+		{1920, 1080}, // same width, different height
+		{1440, 900},
+		{1280, 1024},
+		{1280, 960}, // same width, different height
+		{1280, 720}, // same width, different height
+		{1280, 720}, // duplicate
+		{960, 720},  // different width, same height
+	}
+	got := dedupeDisplayModes(in)
+	want := []DisplayMode{
+		{1920, 1200},
+		{1920, 1080},
+		{1440, 900},
+		{1280, 1024},
+		{1280, 960},
+		{1280, 720},
+		{960, 720},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("len = %d, want %d (%v)", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("got[%d] = %v, want %v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestVsyncEnabled(t *testing.T) {
+	if vsyncEnabled(0) {
+		t.Errorf("vsyncEnabled(0) = true, want false")
+	}
+	if !vsyncEnabled(1) {
+		t.Errorf("vsyncEnabled(1) = false, want true")
+	}
+	if !vsyncEnabled(-1) {
+		t.Errorf("vsyncEnabled(-1) = false, want true (adaptive vsync)")
+	}
+}
+
+func TestNilAndZeroWindowSafety(t *testing.T) {
+	for _, w := range []*Window{nil, {}} {
+		if width, height := w.Size(); width != 0 || height != 0 {
+			t.Errorf("Size() = (%d, %d), want (0, 0)", width, height)
+		}
+		if w.Fullscreen() {
+			t.Errorf("Fullscreen() = true, want false")
+		}
+		if w.DesktopFullscreen() {
+			t.Errorf("DesktopFullscreen() = true, want false")
+		}
+		if w.VSync() {
+			t.Errorf("VSync() = true, want false")
+		}
+		if w.SetVSync(true) {
+			t.Errorf("SetVSync(true) = true, want false")
+		}
+		if w.InputFocus() {
+			t.Errorf("InputFocus() = true, want false")
+		}
+		if w.Minimized() {
+			t.Errorf("Minimized() = true, want false")
+		}
+		if bpp := w.BPP(); bpp != 32 {
+			t.Errorf("BPP() = %d, want 32", bpp)
+		}
+		w.SetSkipUpdates(true)
+		w.EndRendering()
+		w.Shutdown()
+	}
+	var nilWin *Window
+	if created, err := nilWin.SetMode(Mode{Width: 640, Height: 480}); created || err == nil {
+		t.Errorf("(*Window)(nil).SetMode() = (%v, %v), want (false, non-nil error)", created, err)
+	}
+}

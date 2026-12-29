@@ -4,7 +4,7 @@ package window
 
 import (
 	"fmt"
-	"log"
+	"log/slog"
 	"unsafe"
 
 	"goquake/glh"
@@ -13,48 +13,126 @@ import (
 	"github.com/veandco/go-sdl2/sdl"
 )
 
-var (
-	window      *sdl.Window
-	context     sdl.GLContext
+type DisplayMode struct {
+	Width  int32
+	Height int32
+}
+
+type Mode struct {
+	FSAA              int
+	Width             int32
+	Height            int32
+	Fullscreen        bool
+	Borderless        bool
+	DesktopFullscreen bool
+}
+
+type Window struct {
+	win         *sdl.Window
+	ctx         sdl.GLContext
 	skipUpdates bool
-)
-
-func Get() *sdl.Window {
-	return window
+	videoInit   bool
 }
 
-func Size() (int, int) {
-	w, h := window.GetSize()
-	return int(w), int(h)
-}
-
-func Shutdown() {
-	glh.SetContextActive(false)
-	if context != nil {
-		sdl.GLDeleteContext(context)
-		context = nil
+func New() (*Window, error) {
+	if err := sdl.InitSubSystem(sdl.INIT_VIDEO); err != nil {
+		return nil, fmt.Errorf("couldn't init SDL video: %w", err)
 	}
-	if window != nil {
-		window.Destroy()
-		window = nil
+	return &Window{videoInit: true}, nil
+}
+
+func (w *Window) Shutdown() {
+	if w == nil {
+		return
+	}
+	if w.ctx != nil {
+		glh.SetContextActive(false)
+		sdl.GLDeleteContext(w.ctx)
+		w.ctx = nil
+	}
+	if w.win != nil {
+		w.win.Destroy()
+		w.win = nil
+	}
+	if w.videoInit {
+		w.videoInit = false
+		sdl.QuitSubSystem(sdl.INIT_VIDEO)
 	}
 }
 
-func InitIcon() {
+func (w *Window) Size() (int, int) {
+	if w == nil || w.win == nil {
+		return 0, 0
+	}
+	width, height := w.win.GetSize()
+	return int(width), int(height)
+}
+
+func (w *Window) initIcon() {
+	if w == nil || w.win == nil {
+		return
+	}
 	rwop, err := sdl.RWFromMem(icon)
 	if err != nil {
-		log.Printf("Could not create icon: %v", err)
+		slog.Warn("Could not create icon", slog.Any("err", err))
 		return
 	}
 	bmp, err := sdl.LoadBMPRW(rwop, true)
 	if err != nil {
-		log.Printf("Could not load icon bmp: %v", err)
+		slog.Warn("Could not load icon bmp", slog.Any("err", err))
 		return
 	}
+	defer bmp.Free()
 	ck := sdl.MapRGB(bmp.Format, 255, 0, 255)
-	bmp.SetColorKey(true, ck)
-	window.SetIcon(bmp)
-	bmp.Free()
+	if err := bmp.SetColorKey(true, ck); err != nil {
+		slog.Warn("Could not set icon color key", slog.Any("err", err))
+	}
+	w.win.SetIcon(bmp)
+}
+
+func (w *Window) displayIndex() int {
+	if w != nil && w.win != nil {
+		if idx, err := w.win.GetDisplayIndex(); err == nil && idx >= 0 {
+			return idx
+		}
+	}
+	return 0
+}
+
+func (w *Window) DesktopMode() (DisplayMode, error) {
+	mode, err := sdl.GetDesktopDisplayMode(w.displayIndex())
+	if err != nil {
+		return DisplayMode{}, fmt.Errorf("could not get desktop display mode: %w", err)
+	}
+	return DisplayMode{Width: mode.W, Height: mode.H}, nil
+}
+
+func (w *Window) DisplayModes() []DisplayMode {
+	display := w.displayIndex()
+	num, err := sdl.GetNumDisplayModes(display)
+	if err != nil || num <= 0 {
+		return nil
+	}
+	raw := make([]DisplayMode, 0, num)
+	for i := range num {
+		m, err := sdl.GetDisplayMode(display, i)
+		if err != nil {
+			continue
+		}
+		raw = append(raw, DisplayMode{Width: m.W, Height: m.H})
+	}
+	return dedupeDisplayModes(raw)
+}
+
+func dedupeDisplayModes(modes []DisplayMode) []DisplayMode {
+	out := make([]DisplayMode, 0, len(modes))
+	for _, m := range modes {
+		if len(out) > 0 && out[len(out)-1] == m {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 func fullscreenFlags(fullscreen, desktopFullscreen bool) uint32 {
@@ -75,44 +153,94 @@ func isDesktopFullscreen(flags uint32) bool {
 	return flags&sdl.WINDOW_FULLSCREEN_DESKTOP == sdl.WINDOW_FULLSCREEN_DESKTOP
 }
 
-func Fullscreen() bool {
-	return isFullscreen(window.GetFlags())
+func (w *Window) Fullscreen() bool {
+	if w == nil || w.win == nil {
+		return false
+	}
+	return isFullscreen(w.win.GetFlags())
 }
 
-func DesktopFullscreen() bool {
-	return isDesktopFullscreen(window.GetFlags())
+func (w *Window) DesktopFullscreen() bool {
+	if w == nil || w.win == nil {
+		return false
+	}
+	return isDesktopFullscreen(w.win.GetFlags())
 }
 
-func VSync() bool {
-	i, _ := sdl.GLGetSwapInterval()
-	return i == 1
+func vsyncEnabled(interval int) bool {
+	return interval != 0
 }
 
-func InputFocus() bool {
-	return window.GetFlags()&(sdl.WINDOW_MOUSE_FOCUS|sdl.WINDOW_INPUT_FOCUS) != 0
+func (w *Window) VSync() bool {
+	if w == nil || w.ctx == nil {
+		return false
+	}
+	i, err := sdl.GLGetSwapInterval()
+	if err != nil {
+		return false
+	}
+	return vsyncEnabled(i)
+}
+
+func (w *Window) SetVSync(enabled bool) bool {
+	if w == nil || w.ctx == nil {
+		return false
+	}
+	want := 0
+	if enabled {
+		want = 1
+	}
+	if err := sdl.GLSetSwapInterval(want); err != nil {
+		return false
+	}
+	got, err := sdl.GLGetSwapInterval()
+	if err != nil {
+		return false
+	}
+	return vsyncEnabled(got) == enabled
+}
+
+func (w *Window) InputFocus() bool {
+	if w == nil || w.win == nil {
+		return false
+	}
+	return w.win.GetFlags()&(sdl.WINDOW_MOUSE_FOCUS|sdl.WINDOW_INPUT_FOCUS) != 0
 }
 
 func isMinimized(flags uint32) bool {
 	return flags&sdl.WINDOW_MINIMIZED != 0 || flags&sdl.WINDOW_SHOWN == 0
 }
 
-func Minimized() bool {
-	return isMinimized(window.GetFlags())
+func (w *Window) Minimized() bool {
+	if w == nil || w.win == nil {
+		return false
+	}
+	return isMinimized(w.win.GetFlags())
 }
 
-func BPP() int {
-	pf, err := window.GetPixelFormat()
+func (w *Window) BPP() int {
+	if w == nil || w.win == nil {
+		return 32
+	}
+	pf, err := w.win.GetPixelFormat()
 	if err != nil {
 		return 32
 	}
 	return int((pf >> 8) & 0xff)
 }
 
-func findDisplayMode(width, height int32) *sdl.DisplayMode {
-	num, _ := sdl.GetNumDisplayModes(0)
-	current, _ := sdl.GetDesktopDisplayMode(0)
+func (w *Window) findDisplayMode(width, height int32) *sdl.DisplayMode {
+	display := w.displayIndex()
+	num, err := sdl.GetNumDisplayModes(display)
+	if err != nil {
+		return nil
+	}
+	current, err := sdl.GetDesktopDisplayMode(display)
+	if err != nil {
+		return nil
+	}
 	for i := range num {
-		m, err := sdl.GetDisplayMode(0, i)
+		m, err := sdl.GetDisplayMode(display, i)
 		if err != nil {
 			continue
 		}
@@ -123,40 +251,34 @@ func findDisplayMode(width, height int32) *sdl.DisplayMode {
 	return nil
 }
 
-type Mode struct {
-	FSAA              int
-	Width             int32
-	Height            int32
-	Fullscreen        bool
-	Borderless        bool
-	DesktopFullscreen bool
-}
-
 func createWindow(width, height int32, flags uint32) (*sdl.Window, error) {
-	w, err := sdl.CreateWindow("GoQuake", sdl.WINDOWPOS_UNDEFINED, sdl.WINDOWPOS_UNDEFINED, width, height, flags)
+	win, err := sdl.CreateWindow("GoQuake", sdl.WINDOWPOS_UNDEFINED, sdl.WINDOWPOS_UNDEFINED, width, height, flags)
 	if err == nil {
-		return w, nil
+		return win, nil
 	}
 	sdl.GLSetAttribute(sdl.GL_MULTISAMPLEBUFFERS, 0)
 	sdl.GLSetAttribute(sdl.GL_MULTISAMPLESAMPLES, 0)
-	w, err = sdl.CreateWindow("GoQuake", sdl.WINDOWPOS_UNDEFINED, sdl.WINDOWPOS_UNDEFINED, width, height, flags)
+	win, err = sdl.CreateWindow("GoQuake", sdl.WINDOWPOS_UNDEFINED, sdl.WINDOWPOS_UNDEFINED, width, height, flags)
 	if err == nil {
-		return w, nil
+		return win, nil
 	}
 	sdl.GLSetAttribute(sdl.GL_DEPTH_SIZE, 16)
-	w, err = sdl.CreateWindow("GoQuake", sdl.WINDOWPOS_UNDEFINED, sdl.WINDOWPOS_UNDEFINED, width, height, flags)
+	win, err = sdl.CreateWindow("GoQuake", sdl.WINDOWPOS_UNDEFINED, sdl.WINDOWPOS_UNDEFINED, width, height, flags)
 	if err == nil {
-		return w, nil
+		return win, nil
 	}
 	sdl.GLSetAttribute(sdl.GL_STENCIL_SIZE, 0)
-	w, err = sdl.CreateWindow("GoQuake", sdl.WINDOWPOS_UNDEFINED, sdl.WINDOWPOS_UNDEFINED, width, height, flags)
+	win, err = sdl.CreateWindow("GoQuake", sdl.WINDOWPOS_UNDEFINED, sdl.WINDOWPOS_UNDEFINED, width, height, flags)
 	if err == nil {
-		return w, nil
+		return win, nil
 	}
 	return nil, err
 }
 
-func SetMode(m Mode) (retErr error) {
+func (w *Window) SetMode(m Mode) (_ bool, retErr error) {
+	if w == nil {
+		return false, fmt.Errorf("window is nil")
+	}
 	createdWindow := false
 	createdContext := false
 	defer func() {
@@ -165,77 +287,82 @@ func SetMode(m Mode) (retErr error) {
 		}
 		if createdContext {
 			glh.SetContextActive(false)
-			if context != nil {
-				sdl.GLDeleteContext(context)
-				context = nil
+			if w.ctx != nil {
+				sdl.GLDeleteContext(w.ctx)
+				w.ctx = nil
 			}
 		}
-		if createdWindow && window != nil {
-			window.Destroy()
-			window = nil
+		if createdWindow && w.win != nil {
+			w.win.Destroy()
+			w.win = nil
 		}
 	}()
 
-	sdl.GLSetAttribute(sdl.GL_DEPTH_SIZE, 24)
-	sdl.GLSetAttribute(sdl.GL_STENCIL_SIZE, 8)
-
-	sdl.GLSetAttribute(sdl.GL_MULTISAMPLEBUFFERS, func() int {
+	if w.win == nil {
+		sdl.GLSetAttribute(sdl.GL_DEPTH_SIZE, 24)
+		sdl.GLSetAttribute(sdl.GL_STENCIL_SIZE, 8)
+		msBuffers := 0
 		if m.FSAA > 0 {
-			return 1
+			msBuffers = 1
 		}
-		return 0
-	}())
-	sdl.GLSetAttribute(sdl.GL_MULTISAMPLESAMPLES, m.FSAA)
+		sdl.GLSetAttribute(sdl.GL_MULTISAMPLEBUFFERS, msBuffers)
+		sdl.GLSetAttribute(sdl.GL_MULTISAMPLESAMPLES, m.FSAA)
+		sdl.GLSetAttribute(sdl.GL_CONTEXT_MAJOR_VERSION, 3)
+		sdl.GLSetAttribute(sdl.GL_CONTEXT_MINOR_VERSION, 3)
+		sdl.GLSetAttribute(sdl.GL_CONTEXT_PROFILE_MASK, sdl.GL_CONTEXT_PROFILE_CORE)
 
-	if window == nil {
 		flags := uint32(sdl.WINDOW_OPENGL | sdl.WINDOW_HIDDEN)
 		if m.Borderless {
 			flags |= sdl.WINDOW_BORDERLESS
 		}
-		sdl.GLSetAttribute(sdl.GL_CONTEXT_MAJOR_VERSION, 3)
-		sdl.GLSetAttribute(sdl.GL_CONTEXT_MINOR_VERSION, 3)
-		sdl.GLSetAttribute(sdl.GL_CONTEXT_PROFILE_MASK, sdl.GL_CONTEXT_PROFILE_CORE)
 		var err error
-		window, err = createWindow(m.Width, m.Height, flags)
+		w.win, err = createWindow(m.Width, m.Height, flags)
 		if err != nil {
-			return fmt.Errorf("couldn't create window: %w", err)
+			return false, fmt.Errorf("couldn't create window: %w", err)
 		}
 		createdWindow = true
+		w.initIcon()
 	}
-	if Fullscreen() {
-		if err := window.SetFullscreen(0); err != nil {
-			return fmt.Errorf("couldn't set fullscreen state mode: %w", err)
+
+	if w.Fullscreen() {
+		if err := w.win.SetFullscreen(0); err != nil {
+			return false, fmt.Errorf("couldn't set fullscreen state mode: %w", err)
 		}
 	}
-	window.SetSize(m.Width, m.Height)
-	window.SetPosition(sdl.WINDOWPOS_CENTERED, sdl.WINDOWPOS_CENTERED)
-	window.SetDisplayMode(findDisplayMode(m.Width, m.Height))
-	window.SetBordered(!m.Borderless)
+	w.win.SetSize(m.Width, m.Height)
+	w.win.SetPosition(sdl.WINDOWPOS_CENTERED, sdl.WINDOWPOS_CENTERED)
+	if m.Fullscreen && !m.DesktopFullscreen {
+		if dm := w.findDisplayMode(m.Width, m.Height); dm != nil {
+			if err := w.win.SetDisplayMode(dm); err != nil {
+				return false, fmt.Errorf("couldn't set display mode: %w", err)
+			}
+		}
+	}
+	w.win.SetBordered(!m.Borderless)
 	if flags := fullscreenFlags(m.Fullscreen, m.DesktopFullscreen); flags != 0 {
-		if err := window.SetFullscreen(flags); err != nil {
-			return fmt.Errorf("couldn't set fullscreen state mode: %w", err)
+		if err := w.win.SetFullscreen(flags); err != nil {
+			return false, fmt.Errorf("couldn't set fullscreen state mode: %w", err)
 		}
 	}
 
-	window.Show()
+	w.win.Show()
 
-	if context == nil {
+	if w.ctx == nil {
 		var err error
-		context, err = window.GLCreateContext()
+		w.ctx, err = w.win.GLCreateContext()
 		if err != nil {
-			return fmt.Errorf("couldn't create GL context: %w", err)
+			return false, fmt.Errorf("couldn't create GL context: %w", err)
 		}
 		createdContext = true
-		// Initialize Glow
 		if err := gl.Init(); err != nil {
-			return fmt.Errorf("couldn't init gl: %w", err)
+			return false, fmt.Errorf("couldn't init gl: %w", err)
 		}
 		glh.SetContextActive(true)
 		if supportsGLDebug() {
 			gl.DebugMessageCallback(debugCb, unsafe.Pointer(nil))
 		}
 	}
-	return nil
+	return createdContext, nil
 }
 
 func hasGLDebug(major, minor int32, hasKHRDebug bool) bool {
@@ -261,19 +388,34 @@ func debugCb(
 	message string,
 	userParam unsafe.Pointer) {
 	if severity == gl.DEBUG_SEVERITY_HIGH {
-		log.Printf("[GL_DEBUG] HIGH source %d gltype %d id %d severity %d length %d: %s", source, gltype, id, severity, length, message)
+		slog.Error("GL_DEBUG",
+			slog.Uint64("source", uint64(source)),
+			slog.Uint64("type", uint64(gltype)),
+			slog.Uint64("id", uint64(id)),
+			slog.Uint64("severity", uint64(severity)),
+			slog.Int("length", int(length)),
+			slog.String("message", message))
 	} else {
-		log.Printf("[GL_DEBUG] source %d gltype %d id %d severity %d length %d: %s", source, gltype, id, severity, length, message)
+		slog.Info("GL_DEBUG",
+			slog.Uint64("source", uint64(source)),
+			slog.Uint64("type", uint64(gltype)),
+			slog.Uint64("id", uint64(id)),
+			slog.Uint64("severity", uint64(severity)),
+			slog.Int("length", int(length)),
+			slog.String("message", message))
 	}
 }
 
-func SetSkipUpdates(skip bool) {
-	skipUpdates = skip
-}
-
-func EndRendering() {
-	if skipUpdates {
+func (w *Window) SetSkipUpdates(skip bool) {
+	if w == nil {
 		return
 	}
-	window.GLSwap()
+	w.skipUpdates = skip
+}
+
+func (w *Window) EndRendering() {
+	if w == nil || w.win == nil || w.skipUpdates {
+		return
+	}
+	w.win.GLSwap()
 }
