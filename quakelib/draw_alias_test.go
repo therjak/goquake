@@ -133,3 +133,10 @@ func TestCullAliasUsesLerpedTransform(t *testing.T) {
 		t.Fatalf("expected pitch-rotated model overlapping frustum not to be culled")
 	}
 }
+
+func TestDrawAliasFrameNilBuffersNoPanic(t *testing.T) {
+	m := &mdl.Model{}
+	ld := &lerpData{}
+	e := &Entity{}
+	drawAliasFrame(m, ld, nil, nil, e, 1, nil, nil, false, 0, 0)
+}

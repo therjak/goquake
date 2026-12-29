@@ -283,6 +283,9 @@ func calcShadeVector(e *Entity) vec.Vec3 {
 }
 
 func drawAliasFrame(m *mdl.Model, ld *lerpData, tx, fb *texture.Texture, e *Entity, alpha float32, mv, p qUniform, useTranslate bool, top, bottom int) {
+	if m.VertexArrayBuffer == nil || m.VertexElementArrayBuffer == nil {
+		return
+	}
 	defer textureManager.SelectTextureUnit(gl.TEXTURE0)
 
 	lightColor := cl.ColorForEntity(e)
