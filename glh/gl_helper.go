@@ -132,6 +132,14 @@ func (b *Buffer) SetData(size int, data unsafe.Pointer) {
 	gl.BufferData(b.target, size, data, gl.STATIC_DRAW)
 }
 
+// UploadData uploads data to the buffer via GL_COPY_WRITE_BUFFER without
+// requiring or modifying any VAO or GL_ARRAY_BUFFER binding.
+func (b *Buffer) UploadData(size int, data unsafe.Pointer) {
+	gl.BindBuffer(gl.COPY_WRITE_BUFFER, b.buf)
+	gl.BufferData(gl.COPY_WRITE_BUFFER, size, data, gl.STATIC_DRAW)
+	gl.BindBuffer(gl.COPY_WRITE_BUFFER, 0)
+}
+
 func Ptr(data any) unsafe.Pointer {
 	return gl.Ptr(data)
 }

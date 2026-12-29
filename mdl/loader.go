@@ -584,13 +584,11 @@ func (m *Model) UploadBuffer() {
 		return
 	}
 	m.VertexElementArrayBuffer = glh.NewBuffer(glh.ElementArrayBuffer)
-	m.VertexElementArrayBuffer.Bind()
-	m.VertexElementArrayBuffer.SetData(2*len(m.vertexElementArrayBufferData), glh.Ptr(m.vertexElementArrayBufferData))
+	m.VertexElementArrayBuffer.UploadData(2*len(m.vertexElementArrayBufferData), glh.Ptr(m.vertexElementArrayBufferData))
 	m.vertexElementArrayBufferData = nil
 
 	m.VertexArrayBuffer = glh.NewBuffer(glh.ArrayBuffer)
-	m.VertexArrayBuffer.Bind()
-	m.VertexArrayBuffer.SetData(len(m.vertexArrayBufferData), glh.Ptr(m.vertexArrayBufferData))
+	m.VertexArrayBuffer.UploadData(len(m.vertexArrayBufferData), glh.Ptr(m.vertexArrayBufferData))
 	m.vertexArrayBufferData = nil
 }
 
