@@ -128,7 +128,7 @@ func fullBright(data []byte) bool {
 // pixels take an adjacent border color; interior background pixels become 0
 // (opaque black).
 func floodFillSkin(skin []byte, width, height int) {
-	if width <= 0 || height <= 0 || len(skin) < width*height {
+	if width <= 0 || height <= 0 || int64(width)*int64(height) > math.MaxInt32 || len(skin) < width*height {
 		return
 	}
 	const filledColor = 0 // opaque black in Quake palette
@@ -137,43 +137,47 @@ func floodFillSkin(skin []byte, width, height int) {
 		return
 	}
 
-	type point struct{ x, y int }
 	visited := make([]bool, width*height)
 	visited[0] = true
-	queue := make([]point, 1, 64)
-	queue[0] = point{0, 0}
+	curr := make([]int32, 1, 64)
+	curr[0] = 0
+	next := make([]int32, 0, 64)
+	w := int32(width)
 
-	for head := 0; head < len(queue); head++ {
-		p := queue[head]
-		idx := p.x + p.y*width
-		fdc := byte(filledColor)
+	for len(curr) > 0 {
+		next = next[:0]
+		for _, idx := range curr {
+			x := int(idx) % width
+			y := int(idx) / width
+			fdc := byte(filledColor)
 
-		step := func(nx, ny int) {
-			nidx := nx + ny*width
-			if visited[nidx] {
-				return
+			step := func(nidx int32) {
+				if visited[nidx] {
+					return
+				}
+				if skin[nidx] == fillColor {
+					visited[nidx] = true
+					next = append(next, nidx)
+				} else if skin[nidx] != 255 {
+					fdc = skin[nidx]
+				}
 			}
-			if skin[nidx] == fillColor {
-				visited[nidx] = true
-				queue = append(queue, point{nx, ny})
-			} else if skin[nidx] != 255 {
-				fdc = skin[nidx]
-			}
-		}
 
-		if p.x > 0 {
-			step(p.x-1, p.y)
+			if x > 0 {
+				step(idx - 1)
+			}
+			if x < width-1 {
+				step(idx + 1)
+			}
+			if y > 0 {
+				step(idx - w)
+			}
+			if y < height-1 {
+				step(idx + w)
+			}
+			skin[idx] = fdc
 		}
-		if p.x < width-1 {
-			step(p.x+1, p.y)
-		}
-		if p.y > 0 {
-			step(p.x, p.y-1)
-		}
-		if p.y < height-1 {
-			step(p.x, p.y+1)
-		}
-		skin[idx] = fdc
+		curr, next = next, curr
 	}
 }
 
