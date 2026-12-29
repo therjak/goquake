@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"goquake/cvars"
+	"goquake/glh"
 	"goquake/math/vec"
 	"goquake/mdl"
 )
@@ -139,4 +140,73 @@ func TestDrawAliasFrameNilBuffersNoPanic(t *testing.T) {
 	ld := &lerpData{}
 	e := &Entity{}
 	drawAliasFrame(m, ld, nil, nil, e, 1, nil, nil, false, 0, 0)
+}
+
+func TestSetupAliasFrameResetsOutOfBoundsPoses(t *testing.T) {
+	oldTime := cl.time
+	oldLerpModels := cvars.RLerpModels.Value()
+	defer func() {
+		cl.time = oldTime
+		cvars.RLerpModels.SetValue(oldLerpModels)
+	}()
+
+	cl.time = 5.0
+	cvars.RLerpModels.SetValue(1)
+
+	m := &mdl.Model{
+		Frames: []mdl.Frame{
+			{FirstPose: 0, NumPoses: 1, Interval: 0.1},
+			{FirstPose: 1, NumPoses: 1, Interval: 0.1},
+		},
+	}
+
+	cases := []struct {
+		name         string
+		prevPose     int
+		currPose     int
+		wantPose1    int
+		wantPose2    int
+	}{
+		{"stale high current pose snaps", 50, 51, 1, 1},
+		{"negative current pose snaps", 0, -3, 1, 1},
+		{"stale high previous pose clamped to current", 50, 0, 0, 1},
+		{"negative previous pose clamped to current", -2, 0, 0, 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &Entity{
+				Frame:        1,
+				PreviousPose: tc.prevPose,
+				CurrentPose:  tc.currPose,
+			}
+			ld := &lerpData{}
+			ld.setupAliasFrame(e, m)
+			if ld.pose1 != tc.wantPose1 || ld.pose2 != tc.wantPose2 {
+				t.Fatalf("poses = (%d, %d), want (%d, %d)", ld.pose1, ld.pose2, tc.wantPose1, tc.wantPose2)
+			}
+		})
+	}
+}
+
+func TestDrawAliasFrameOutOfBoundsPosesNoPanic(t *testing.T) {
+	m := &mdl.Model{
+		VerticeCount:             3,
+		VertexArrayBuffer:        &glh.Buffer{},
+		VertexElementArrayBuffer: &glh.Buffer{},
+		Frames: []mdl.Frame{
+			{FirstPose: 0, NumPoses: 2, Interval: 0.1},
+		},
+	}
+	e := &Entity{}
+
+	for _, ld := range []*lerpData{
+		{pose1: -1, pose2: 0},
+		{pose1: 0, pose2: -1},
+		{pose1: 2, pose2: 0},
+		{pose1: 0, pose2: 2},
+	} {
+		// Returns early before touching aliasDrawer (nil) or GL.
+		drawAliasFrame(m, ld, nil, nil, e, 1, nil, nil, false, 0, 0)
+	}
 }
