@@ -94,7 +94,8 @@ func (l *lerpData) setupAliasFrame(e *Entity, m *mdl.Model) {
 
 	numPoses := len(*fg)
 	if numPoses > 1 {
-		poseNum += int((cl.time / e.LerpTime)) % numPoses
+		t := cl.time + float64(e.SyncBase)
+		poseNum += int(t/e.LerpTime) % numPoses
 	}
 	if e.LerpFlags&lerpResetAnim != 0 {
 		e.LerpStart = 0
@@ -237,7 +238,7 @@ func (r *qRenderer) DrawAliasModel(e *Entity, model *mdl.Model) {
 		skin = 0
 	}
 	var fb *texture.Texture
-	skinFrame := model.SkinFrame(skin, cl.time)
+	skinFrame := model.SkinFrame(skin, cl.time+float64(e.SyncBase))
 	t := model.Textures[skin]
 	fbt := model.FBTextures[skin]
 	tx := t[skinFrame]
