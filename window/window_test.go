@@ -3,6 +3,7 @@
 package window
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/veandco/go-sdl2/sdl"
@@ -297,5 +298,160 @@ func TestNilAndZeroWindowSafety(t *testing.T) {
 	var nilWin *Window
 	if created, err := nilWin.SetMode(Mode{Width: 640, Height: 480}); created || err == nil {
 		t.Errorf("(*Window)(nil).SetMode() = (%v, %v), want (false, non-nil error)", created, err)
+	}
+}
+
+type fakeModeWindow struct {
+	flags           uint32
+	width, height   int32
+	x, y            int32
+	displayMode     sdl.DisplayMode
+	failFullscreen  func(flags uint32) error
+	failDisplayMode func(mode *sdl.DisplayMode) error
+	setSizeCalls    int
+}
+
+func (f *fakeModeWindow) GetFlags() uint32              { return f.flags }
+func (f *fakeModeWindow) GetSize() (int32, int32)       { return f.width, f.height }
+func (f *fakeModeWindow) GetPosition() (int32, int32)   { return f.x, f.y }
+func (f *fakeModeWindow) GetDisplayMode() (sdl.DisplayMode, error) {
+	return f.displayMode, nil
+}
+func (f *fakeModeWindow) SetFullscreen(flags uint32) error {
+	if f.failFullscreen != nil {
+		if err := f.failFullscreen(flags); err != nil {
+			return err
+		}
+	}
+	f.flags &^= sdl.WINDOW_FULLSCREEN_DESKTOP
+	f.flags |= flags
+	return nil
+}
+func (f *fakeModeWindow) SetSize(w, h int32) {
+	f.setSizeCalls++
+	f.width, f.height = w, h
+}
+func (f *fakeModeWindow) SetPosition(x, y int32) { f.x, f.y = x, y }
+func (f *fakeModeWindow) SetDisplayMode(mode *sdl.DisplayMode) error {
+	if f.failDisplayMode != nil {
+		if err := f.failDisplayMode(mode); err != nil {
+			return err
+		}
+	}
+	if mode != nil {
+		f.displayMode = *mode
+	}
+	return nil
+}
+func (f *fakeModeWindow) SetBordered(bordered bool) {
+	if bordered {
+		f.flags &^= sdl.WINDOW_BORDERLESS
+	} else {
+		f.flags |= sdl.WINDOW_BORDERLESS
+	}
+}
+
+func TestApplyWindowModeRollbackOnSetDisplayModeError(t *testing.T) {
+	origDM := sdl.DisplayMode{W: 1920, H: 1080, RefreshRate: 60}
+	fw := &fakeModeWindow{
+		flags:       sdl.WINDOW_OPENGL | sdl.WINDOW_SHOWN | sdl.WINDOW_FULLSCREEN,
+		width:       1920,
+		height:      1080,
+		x:           0,
+		y:           0,
+		displayMode: origDM,
+		failDisplayMode: func(mode *sdl.DisplayMode) error {
+			if mode.W == 1280 {
+				return errors.New("display mode failed")
+			}
+			return nil
+		},
+	}
+
+	err := applyWindowMode(fw, Mode{
+		Width:      1280,
+		Height:     720,
+		Fullscreen: true,
+		Borderless: true,
+	}, func(w, h int32) *sdl.DisplayMode {
+		return &sdl.DisplayMode{W: w, H: h, RefreshRate: 60}
+	}, true)
+	if err == nil {
+		t.Fatalf("expected error from applyWindowMode")
+	}
+
+	if fw.width != 1920 || fw.height != 1080 {
+		t.Errorf("size = %dx%d, want 1920x1080", fw.width, fw.height)
+	}
+	if fw.x != 0 || fw.y != 0 {
+		t.Errorf("pos = (%d,%d), want (0,0)", fw.x, fw.y)
+	}
+	if !isFullscreen(fw.flags) || isDesktopFullscreen(fw.flags) {
+		t.Errorf("flags = %#x, want exclusive fullscreen restored", fw.flags)
+	}
+	if fw.flags&sdl.WINDOW_BORDERLESS != 0 {
+		t.Errorf("expected bordered state restored")
+	}
+	if fw.displayMode != origDM {
+		t.Errorf("displayMode = %+v, want %+v", fw.displayMode, origDM)
+	}
+}
+
+func TestApplyWindowModeRollbackOnSetFullscreenError(t *testing.T) {
+	fw := &fakeModeWindow{
+		flags:  sdl.WINDOW_OPENGL | sdl.WINDOW_SHOWN | sdl.WINDOW_BORDERLESS,
+		width:  1024,
+		height: 768,
+		x:      120,
+		y:      80,
+		failFullscreen: func(flags uint32) error {
+			if flags != 0 {
+				return errors.New("fullscreen failed")
+			}
+			return nil
+		},
+	}
+
+	err := applyWindowMode(fw, Mode{
+		Width:             1920,
+		Height:            1080,
+		Fullscreen:        true,
+		DesktopFullscreen: true,
+		Borderless:        false,
+	}, func(int32, int32) *sdl.DisplayMode { return nil }, true)
+	if err == nil {
+		t.Fatalf("expected error from applyWindowMode")
+	}
+
+	if fw.width != 1024 || fw.height != 768 {
+		t.Errorf("size = %dx%d, want 1024x768", fw.width, fw.height)
+	}
+	if fw.x != 120 || fw.y != 80 {
+		t.Errorf("pos = (%d,%d), want (120,80)", fw.x, fw.y)
+	}
+	if isFullscreen(fw.flags) {
+		t.Errorf("flags = %#x, want windowed restored", fw.flags)
+	}
+	if fw.flags&sdl.WINDOW_BORDERLESS == 0 {
+		t.Errorf("expected borderless flag restored")
+	}
+}
+
+func TestApplyWindowModeNoRollbackBeforeMutation(t *testing.T) {
+	fw := &fakeModeWindow{
+		flags:  sdl.WINDOW_OPENGL | sdl.WINDOW_SHOWN | sdl.WINDOW_FULLSCREEN,
+		width:  1920,
+		height: 1080,
+		failFullscreen: func(flags uint32) error {
+			return errors.New("exit fullscreen failed")
+		},
+	}
+
+	err := applyWindowMode(fw, Mode{Width: 800, Height: 600}, func(int32, int32) *sdl.DisplayMode { return nil }, true)
+	if err == nil {
+		t.Fatalf("expected error from applyWindowMode")
+	}
+	if fw.setSizeCalls != 0 {
+		t.Errorf("setSizeCalls = %d, want 0 when exiting fullscreen failed before mutation", fw.setSizeCalls)
 	}
 }

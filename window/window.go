@@ -297,6 +297,105 @@ func createWindow(width, height int32, flags uint32) (*sdl.Window, error) {
 	return nil, err
 }
 
+type modeWindow interface {
+	GetFlags() uint32
+	GetSize() (w, h int32)
+	GetPosition() (x, y int32)
+	GetDisplayMode() (sdl.DisplayMode, error)
+	SetFullscreen(flags uint32) error
+	SetSize(w, h int32)
+	SetPosition(x, y int32)
+	SetDisplayMode(mode *sdl.DisplayMode) error
+	SetBordered(bordered bool)
+}
+
+type windowSnapshot struct {
+	width          int32
+	height         int32
+	x              int32
+	y              int32
+	fullscreen     uint32
+	bordered       bool
+	displayMode    sdl.DisplayMode
+	hasDisplayMode bool
+}
+
+func captureWindowSnapshot(win modeWindow) windowSnapshot {
+	w, h := win.GetSize()
+	x, y := win.GetPosition()
+	flags := win.GetFlags()
+	dm, err := win.GetDisplayMode()
+	return windowSnapshot{
+		width:          w,
+		height:         h,
+		x:              x,
+		y:              y,
+		fullscreen:     fullscreenFlags(isFullscreen(flags), isDesktopFullscreen(flags)),
+		bordered:       flags&sdl.WINDOW_BORDERLESS == 0,
+		displayMode:    dm,
+		hasDisplayMode: err == nil,
+	}
+}
+
+func restoreWindowSnapshot(win modeWindow, snap windowSnapshot) {
+	if isFullscreen(win.GetFlags()) {
+		if err := win.SetFullscreen(0); err != nil {
+			slog.Warn("Could not exit fullscreen while rolling back video mode", slog.Any("err", err))
+		}
+	}
+	win.SetSize(snap.width, snap.height)
+	win.SetPosition(snap.x, snap.y)
+	if snap.fullscreen == sdl.WINDOW_FULLSCREEN && snap.hasDisplayMode {
+		dm := snap.displayMode
+		if err := win.SetDisplayMode(&dm); err != nil {
+			slog.Warn("Could not restore display mode while rolling back video mode", slog.Any("err", err))
+		}
+	}
+	win.SetBordered(snap.bordered)
+	if snap.fullscreen != 0 {
+		if err := win.SetFullscreen(snap.fullscreen); err != nil {
+			slog.Warn("Could not restore fullscreen state while rolling back video mode", slog.Any("err", err))
+		}
+	}
+}
+
+func applyWindowMode(win modeWindow, m Mode, findDisplayMode func(width, height int32) *sdl.DisplayMode, rollbackOnErr bool) (retErr error) {
+	var snap windowSnapshot
+	mutated := false
+	if rollbackOnErr {
+		snap = captureWindowSnapshot(win)
+		defer func() {
+			if retErr != nil && mutated {
+				restoreWindowSnapshot(win, snap)
+			}
+		}()
+	}
+
+	if isFullscreen(win.GetFlags()) {
+		if err := win.SetFullscreen(0); err != nil {
+			return fmt.Errorf("couldn't set fullscreen state mode: %w", err)
+		}
+		mutated = true
+	}
+	mutated = true
+	win.SetSize(m.Width, m.Height)
+	win.SetPosition(sdl.WINDOWPOS_CENTERED, sdl.WINDOWPOS_CENTERED)
+	if m.Fullscreen && !m.DesktopFullscreen {
+		if dm := findDisplayMode(m.Width, m.Height); dm != nil {
+			if err := win.SetDisplayMode(dm); err != nil {
+				return fmt.Errorf("couldn't set display mode: %w", err)
+			}
+		}
+	}
+	win.SetBordered(!m.Borderless)
+	if flags := fullscreenFlags(m.Fullscreen, m.DesktopFullscreen); flags != 0 {
+		if err := win.SetFullscreen(flags); err != nil {
+			return fmt.Errorf("couldn't set fullscreen state mode: %w", err)
+		}
+	}
+	return nil
+}
+
 func (w *Window) SetMode(m Mode) (_ bool, retErr error) {
 	if w == nil {
 		return false, fmt.Errorf("window is nil")
@@ -346,25 +445,8 @@ func (w *Window) SetMode(m Mode) (_ bool, retErr error) {
 		w.initIcon()
 	}
 
-	if w.Fullscreen() {
-		if err := w.win.SetFullscreen(0); err != nil {
-			return false, fmt.Errorf("couldn't set fullscreen state mode: %w", err)
-		}
-	}
-	w.win.SetSize(m.Width, m.Height)
-	w.win.SetPosition(sdl.WINDOWPOS_CENTERED, sdl.WINDOWPOS_CENTERED)
-	if m.Fullscreen && !m.DesktopFullscreen {
-		if dm := w.findDisplayMode(m.Width, m.Height); dm != nil {
-			if err := w.win.SetDisplayMode(dm); err != nil {
-				return false, fmt.Errorf("couldn't set display mode: %w", err)
-			}
-		}
-	}
-	w.win.SetBordered(!m.Borderless)
-	if flags := fullscreenFlags(m.Fullscreen, m.DesktopFullscreen); flags != 0 {
-		if err := w.win.SetFullscreen(flags); err != nil {
-			return false, fmt.Errorf("couldn't set fullscreen state mode: %w", err)
-		}
+	if err := applyWindowMode(w.win, m, w.findDisplayMode, !createdWindow); err != nil {
+		return false, err
 	}
 
 	w.win.Show()
