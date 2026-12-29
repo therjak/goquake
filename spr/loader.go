@@ -117,7 +117,7 @@ func load(name string, buf io.Reader) (*Model, error) {
 	if h.Version != spriteVersion {
 		return nil, fmt.Errorf("%s has wrong version number (%d should be %d)", name, h.Version, spriteVersion)
 	}
-	if h.FrameCount < 1 {
+	if h.FrameCount < 1 || h.FrameCount > maxSpriteFrames {
 		return nil, fmt.Errorf("Mod_LoadSpriteModel: Invalid # of frames: %v", h.FrameCount)
 	}
 	if h.MaxWidth <= 0 || h.MaxHeight <= 0 || h.MaxWidth > maxSpriteDimension || h.MaxHeight > maxSpriteDimension {
@@ -145,6 +145,7 @@ func load(name string, buf io.Reader) (*Model, error) {
 	sprite.Type = SpriteType(h.Typ)
 	sprite.MaxWidth = h.MaxWidth
 	sprite.MaxHeight = h.MaxHeight
+	sprite.Frames = make([]*RawFrame, 0, mod.FrameCount)
 
 	for i := 0; i < mod.FrameCount; i++ {
 		var t FrameType

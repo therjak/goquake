@@ -186,6 +186,9 @@ func TestLoadValidation(t *testing.T) {
 		{"zero max height", func(h *header) { h.MaxHeight = 0 }},
 		{"negative max height", func(h *header) { h.MaxHeight = -8 }},
 		{"oversized max width", func(h *header) { h.MaxWidth = maxSpriteDimension + 1 }},
+		{"zero frame count", func(h *header) { h.FrameCount = 0 }},
+		{"negative frame count", func(h *header) { h.FrameCount = -1 }},
+		{"oversized frame count", func(h *header) { h.FrameCount = maxSpriteFrames + 1 }},
 		{"negative sprite type", func(h *header) { h.Typ = -1 }},
 		{"unknown sprite type", func(h *header) { h.Typ = 99 }},
 	}
