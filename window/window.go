@@ -92,8 +92,12 @@ func InputFocus() bool {
 	return window.GetFlags()&(sdl.WINDOW_MOUSE_FOCUS|sdl.WINDOW_INPUT_FOCUS) != 0
 }
 
+func isMinimized(flags uint32) bool {
+	return flags&sdl.WINDOW_MINIMIZED != 0 || flags&sdl.WINDOW_SHOWN == 0
+}
+
 func Minimized() bool {
-	return window.GetFlags()&sdl.WINDOW_SHOWN == 0
+	return isMinimized(window.GetFlags())
 }
 
 func BPP() int {

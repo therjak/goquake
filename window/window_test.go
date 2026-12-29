@@ -88,3 +88,40 @@ func TestFullscreenFlagsSelection(t *testing.T) {
 		})
 	}
 }
+
+func TestMinimizedFlags(t *testing.T) {
+	tests := []struct {
+		name  string
+		flags uint32
+		want  bool
+	}{
+		{
+			name:  "shown and not minimized",
+			flags: sdl.WINDOW_OPENGL | sdl.WINDOW_SHOWN,
+			want:  false,
+		},
+		{
+			name:  "minimized while shown flag still set",
+			flags: sdl.WINDOW_OPENGL | sdl.WINDOW_SHOWN | sdl.WINDOW_MINIMIZED,
+			want:  true,
+		},
+		{
+			name:  "minimized without shown flag",
+			flags: sdl.WINDOW_OPENGL | sdl.WINDOW_MINIMIZED,
+			want:  true,
+		},
+		{
+			name:  "hidden",
+			flags: sdl.WINDOW_OPENGL | sdl.WINDOW_HIDDEN,
+			want:  true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isMinimized(tc.flags); got != tc.want {
+				t.Errorf("isMinimized(%#x) = %v, want %v", tc.flags, got, tc.want)
+			}
+		})
+	}
+}
