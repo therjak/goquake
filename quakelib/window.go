@@ -189,15 +189,37 @@ var (
 	modestate = MS_UNINIT
 )
 
-func updateMouseGrab() {
-	switch keyDestination {
+func shouldGrabMouse(dest keys.Destination, mode int) bool {
+	switch dest {
 	case keys.Console, keys.Menu:
-		switch modestate {
-		case MS_WINDOWED:
-			inputDeactivate(true) // free cursor
-		case MS_FULLSCREEN:
-			inputActivate()
-		}
+		return mode == MS_FULLSCREEN
+	case keys.Game, keys.Message:
+		return true
+	default:
+		return false
+	}
+}
+
+func updateMouseGrab() {
+	if shouldGrabMouse(keyDestination, modestate) {
+		inputActivate()
+	} else {
+		inputDeactivate(true)
+	}
+}
+
+func shouldApplyWindowResize(w, h, curW, curH int) bool {
+	return w > 0 && h > 0 && (w != curW || h != curH)
+}
+
+func handleWindowResize(w, h int) {
+	if !shouldApplyWindowResize(w, h, screen.Width(), screen.Height()) {
+		return
+	}
+	screen.UpdateSize(w, h)
+	if window.Get() != nil && !window.DesktopFullscreen() {
+		activeVideoState.width = int32(w)
+		activeVideoState.height = int32(h)
 	}
 }
 

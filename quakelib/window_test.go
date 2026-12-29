@@ -11,6 +11,8 @@ import (
 	"goquake/cvar"
 	"goquake/cvars"
 	"goquake/filesystem"
+	kc "goquake/keycode"
+	"goquake/keys"
 )
 
 func TestApplyEarlyCvars(t *testing.T) {
@@ -333,5 +335,71 @@ func TestVidRestartAndTestRejectInvalidMode(t *testing.T) {
 
 	if err := vidTest(cbuf.Arguments{}); err != nil {
 		t.Fatalf("vidTest() unexpected error: %v", err)
+	}
+}
+
+func TestShouldGrabMouse(t *testing.T) {
+	tests := []struct {
+		name string
+		dest keys.Destination
+		mode int
+		want bool
+	}{
+		{"game windowed", keys.Game, MS_WINDOWED, true},
+		{"game fullscreen", keys.Game, MS_FULLSCREEN, true},
+		{"message windowed", keys.Message, MS_WINDOWED, true},
+		{"console windowed", keys.Console, MS_WINDOWED, false},
+		{"console fullscreen", keys.Console, MS_FULLSCREEN, true},
+		{"menu windowed", keys.Menu, MS_WINDOWED, false},
+		{"menu fullscreen", keys.Menu, MS_FULLSCREEN, true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shouldGrabMouse(tc.dest, tc.mode); got != tc.want {
+				t.Errorf("shouldGrabMouse(%v, %d) = %v, want %v", tc.dest, tc.mode, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestShouldApplyWindowResize(t *testing.T) {
+	tests := []struct {
+		name       string
+		w, h       int
+		curW, curH int
+		want       bool
+	}{
+		{"zero width", 0, 600, 800, 600, false},
+		{"zero height", 800, 0, 800, 600, false},
+		{"negative size", -1, -1, 800, 600, false},
+		{"unchanged size", 800, 600, 800, 600, false},
+		{"width changed", 1280, 600, 800, 600, true},
+		{"height changed", 800, 720, 800, 600, true},
+		{"both changed", 1280, 720, 800, 600, true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shouldApplyWindowResize(tc.w, tc.h, tc.curW, tc.curH); got != tc.want {
+				t.Errorf("shouldApplyWindowResize(%d, %d, %d, %d) = %v, want %v", tc.w, tc.h, tc.curW, tc.curH, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFocusLostClearsHeldKeys(t *testing.T) {
+	origDown := keyDown
+	t.Cleanup(func() {
+		keyDown = origDown
+	})
+
+	keyDown[kc.ALT] = true
+	keyDown[kc.KeyCode('w')] = true
+
+	Key_ClearStates()
+
+	if keyDown[kc.ALT] || keyDown[kc.KeyCode('w')] {
+		t.Fatalf("expected held keys to be cleared on focus loss")
 	}
 }

@@ -401,10 +401,15 @@ func handleTextInputEvent(e *sdl.TextInputEvent) {
 func handleWindowEvent(e *sdl.WindowEvent) {
 	// t.Timestamp, t.Type, t.WindowID, t.Event, t.Data1, t.Data2
 	switch e.Event {
+	case sdl.WINDOWEVENT_SIZE_CHANGED:
+		handleWindowResize(int(e.Data1), int(e.Data2))
 	case sdl.WINDOWEVENT_FOCUS_GAINED:
 		snd.Unblock()
+		updateMouseGrab()
 	case sdl.WINDOWEVENT_FOCUS_LOST:
 		snd.Block()
+		Key_ClearStates()
+		inputDeactivate(true)
 	}
 }
 
