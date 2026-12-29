@@ -41,26 +41,20 @@ type Model struct {
 	SkinCount int
 	// VerticeCount is the number of vertices in VertexArrayBuffer
 	VerticeCount int
-	verticeCount int32 // internal from header
 	// IndiceCount is the number of indices in VertexElementArrayBuffer
 	IndiceCount int
 	// STOffset is the offset inside the VertexArrayBuffer to the st values
-	STOffset      int
-	triangleCount int
-	frameCount    int
-	SyncType      int
+	STOffset int
+	SyncType int
 
 	poseCount int32
-
-	textureCoords []TextureCoord
 
 	Textures      [][]*texture.Texture
 	FBTextures    [][]*texture.Texture
 	SkinIntervals [][]float32
 	Frames        []Frame
-	triangles  []Triangle
-	Radius     float32
-	YawRadius  float32
+	Radius        float32
+	YawRadius     float32
 
 	VertexElementArrayBuffer     *glh.Buffer
 	vertexElementArrayBufferData []uint16
@@ -76,10 +70,10 @@ type Model struct {
 	vertexArrayBufferData []byte
 }
 
-type TextureCoord struct {
-	OnSeam bool
-	S      float32
-	T      float32
+type textureCoord struct {
+	onSeam bool
+	s      float32
+	t      float32
 }
 
 const (
@@ -175,8 +169,9 @@ func (q *Model) SkinFrame(skin int, t float64) int {
 }
 
 type Frame struct {
-	Group    []FrameGroup
-	Interval float32
+	FirstPose int
+	NumPoses  int
+	Interval  float32
 }
 
 type frame struct {
@@ -184,23 +179,9 @@ type frame struct {
 	interval float32
 }
 
-type FrameGroup struct {
-	Vertices []Vertex
-}
-
-type Vertex struct {
-	Point  vec.Vec3
-	Normal vec.Vec3
-}
-
 type frameGroup struct {
 	af aliasFrame
 	fv []frameVertex
-}
-
-type Triangle struct {
-	FacesFront bool
-	Indices    [3]int
 }
 
 func load(name string, buf io.ReadSeeker) (*Model, error) {
@@ -244,9 +225,6 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 		return nil, fmt.Errorf("model %s has invalid # of skins: %d", name, h.SkinCount)
 	}
 	mod.SkinCount = int(h.SkinCount)
-	mod.verticeCount = h.VerticeCount
-	mod.triangleCount = int(h.TriangleCount)
-	mod.frameCount = int(h.FrameCount)
 	mod.Scale = vec.Vec3{h.Scale[0], h.Scale[1], h.Scale[2]}
 	mod.Translate = vec.Vec3{h.Translate[0], h.Translate[1], h.Translate[2]}
 	mod.SyncType = int(h.SyncType)
@@ -309,16 +287,16 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 		}
 	}
 
-	textureCoords := make([]skinVertex, h.VerticeCount)
-	if err := binary.Read(buf, binary.LittleEndian, textureCoords); err != nil {
+	rawCoords := make([]skinVertex, h.VerticeCount)
+	if err := binary.Read(buf, binary.LittleEndian, rawCoords); err != nil {
 		return nil, err
 	}
-	mod.textureCoords = make([]TextureCoord, h.VerticeCount)
+	texCoords := make([]textureCoord, h.VerticeCount)
 	for i := int32(0); i < h.VerticeCount; i++ {
-		mod.textureCoords[i] = TextureCoord{
-			OnSeam: textureCoords[i].OnSeam != 0,
-			S:      (float32(textureCoords[i].S) + 0.5) / float32(h.SkinWidth),
-			T:      (float32(textureCoords[i].T) + 0.5) / float32(h.SkinHeight),
+		texCoords[i] = textureCoord{
+			onSeam: rawCoords[i].OnSeam != 0,
+			s:      (float32(rawCoords[i].S) + 0.5) / float32(h.SkinWidth),
+			t:      (float32(rawCoords[i].T) + 0.5) / float32(h.SkinHeight),
 		}
 	}
 
@@ -326,17 +304,12 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 	if err := binary.Read(buf, binary.LittleEndian, triangles); err != nil {
 		return nil, err
 	}
-	mod.triangles = make([]Triangle, len(triangles))
 	for i := range triangles {
 		t := &triangles[i]
 		for _, v := range t.Vertices {
 			if v < 0 || v >= h.VerticeCount {
 				return nil, fmt.Errorf("model %s has triangle vertex index out of bounds: %d", name, v)
 			}
-		}
-		mod.triangles[i] = Triangle{
-			FacesFront: t.FacesFront != 0,
-			Indices:    [3]int{int(t.Vertices[0]), int(t.Vertices[1]), int(t.Vertices[2])},
 		}
 	}
 
@@ -397,7 +370,7 @@ func load(name string, buf io.ReadSeeker) (*Model, error) {
 	}
 
 	calcFrames(mod, &h, fs)
-	mod.setupBuffers(fs)
+	mod.setupBuffers(fs, texCoords, triangles)
 
 	return mod, nil
 }
@@ -414,24 +387,25 @@ func aNormal(f float32) byte {
 	return byte(r)
 }
 
-func (m *Model) setupBuffers(frames []frame) {
-	maxVerts := len(m.triangles) * 3
+func (m *Model) setupBuffers(frames []frame, texCoords []textureCoord, triangles []triangle) {
+	maxVerts := len(triangles) * 3
 	indices := make([]uint16, 0, maxVerts)
 	desc := make([]aliasmesh, 0, maxVerts)
 
-	for _, t := range m.triangles {
+	for i := range triangles {
+		t := &triangles[i]
 		for j := range 3 {
-			idx := uint16(t.Indices[j])
-			tcoord := m.textureCoords[idx]
+			idx := uint16(t.Vertices[j])
+			tcoord := texCoords[idx]
 			// Check for back side
-			if !t.FacesFront && tcoord.OnSeam {
-				tcoord.S += 0.5
+			if t.FacesFront == 0 && tcoord.onSeam {
+				tcoord.s += 0.5
 			}
 
 			var v int
 			for v = 0; v < len(desc); v++ {
 				d := &desc[v]
-				if d.vertindex == idx && d.s == tcoord.S && d.t == tcoord.T {
+				if d.vertindex == idx && d.s == tcoord.s && d.t == tcoord.t {
 					indices = append(indices, uint16(v))
 					break
 				}
@@ -440,8 +414,8 @@ func (m *Model) setupBuffers(frames []frame) {
 				indices = append(indices, uint16(v))
 				desc = append(desc, aliasmesh{
 					vertindex: idx,
-					s:         tcoord.S,
-					t:         tcoord.T,
+					s:         tcoord.s,
+					t:         tcoord.t,
 				})
 			}
 		}
@@ -481,29 +455,21 @@ func (m *Model) setupBuffers(frames []frame) {
 }
 
 func (m *Model) UploadBuffer() {
+	if len(m.vertexElementArrayBufferData) == 0 || len(m.vertexArrayBufferData) == 0 {
+		return
+	}
 	m.VertexElementArrayBuffer = glh.NewBuffer(glh.ElementArrayBuffer)
 	m.VertexElementArrayBuffer.Bind()
 	m.VertexElementArrayBuffer.SetData(2*len(m.vertexElementArrayBufferData), glh.Ptr(m.vertexElementArrayBufferData))
+	m.vertexElementArrayBufferData = nil
 
 	m.VertexArrayBuffer = glh.NewBuffer(glh.ArrayBuffer)
 	m.VertexArrayBuffer.Bind()
 	m.VertexArrayBuffer.SetData(len(m.vertexArrayBufferData), glh.Ptr(m.vertexArrayBufferData))
+	m.vertexArrayBufferData = nil
 }
 
 func calcFrames(mod *Model, pheader *header, frames []frame) {
-	min := func(a, b float32) float32 {
-		if a < b {
-			return a
-		}
-		return b
-	}
-	max := func(a, b float32) float32 {
-		if a < b {
-			return b
-		}
-		return a
-	}
-
 	mins := vec.Vec3{math.MaxFloat32, math.MaxFloat32, math.MaxFloat32}
 	maxs := vec.Vec3{-math.MaxFloat32, -math.MaxFloat32, -math.MaxFloat32}
 
@@ -511,25 +477,24 @@ func calcFrames(mod *Model, pheader *header, frames []frame) {
 
 	var radius float32
 	var yawRadius float32
+	firstPose := 0
 	for i := range frames {
 		f := &frames[i]
-		F := &mod.Frames[i]
-		F.Interval = f.interval
-		F.Group = make([]FrameGroup, len(f.fg))
-		for j := 0; j < len(f.fg); j++ {
+		mod.Frames[i] = Frame{
+			FirstPose: firstPose,
+			NumPoses:  len(f.fg),
+			Interval:  f.interval,
+		}
+		firstPose += len(f.fg)
+		for j := range f.fg {
 			fg := &f.fg[j]
-			FG := &F.Group[j]
-			FG.Vertices = make([]Vertex, len(fg.fv))
-			for k := 0; k < len(fg.fv); k++ {
+			for k := range fg.fv {
 				fv := &fg.fv[k]
-				V := &FG.Vertices[k]
 				v := vec.Vec3{
 					float32(fv.PackedPosition[0])*pheader.Scale[0] + pheader.Translate[0],
 					float32(fv.PackedPosition[1])*pheader.Scale[1] + pheader.Translate[1],
 					float32(fv.PackedPosition[2])*pheader.Scale[2] + pheader.Translate[2],
 				}
-				V.Point = v
-				V.Normal = avertexNormals[fv.LightNormalIndex]
 
 				mins[0] = min(mins[0], v[0])
 				mins[1] = min(mins[1], v[1])
