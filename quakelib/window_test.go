@@ -569,6 +569,20 @@ func TestSyncVideoCvarsPreservesSizeInDesktopFullscreen(t *testing.T) {
 	if got := cvars.VideoHeight.String(); got != "768" {
 		t.Errorf("vid_height = %q, want %q (should preserve windowed size)", got, "768")
 	}
+
+	// Unapplied resolution edits while in desktop fullscreen must be reverted on syncVideoCvars.
+	cvars.VideoWidth.SetByString("640")
+	cvars.VideoHeight.SetByString("480")
+	syncVideoCvars()
+	if got := cvars.VideoWidth.String(); got != "1024" {
+		t.Errorf("vid_width after syncVideoCvars = %q, want %q", got, "1024")
+	}
+	if got := cvars.VideoHeight.String(); got != "768" {
+		t.Errorf("vid_height after syncVideoCvars = %q, want %q", got, "768")
+	}
+	if videoChanged {
+		t.Errorf("videoChanged = true after syncVideoCvars, want false")
+	}
 }
 
 func TestToggleFullScreenWithFakeWindow(t *testing.T) {

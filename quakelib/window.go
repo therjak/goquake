@@ -286,7 +286,12 @@ func init() {
 
 func syncVideoCvars() {
 	if vidWindow != nil {
-		if !vidWindow.DesktopFullscreen() {
+		if vidWindow.DesktopFullscreen() {
+			if activeVideoState.width > 0 && activeVideoState.height > 0 {
+				cvars.VideoWidth.SetByString(strconv.FormatInt(int64(activeVideoState.width), 10))
+				cvars.VideoHeight.SetByString(strconv.FormatInt(int64(activeVideoState.height), 10))
+			}
+		} else {
 			w, h := vidWindow.Size()
 			cvars.VideoWidth.SetByString(strconv.FormatInt(int64(w), 10))
 			cvars.VideoHeight.SetByString(strconv.FormatInt(int64(h), 10))
