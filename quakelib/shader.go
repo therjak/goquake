@@ -24,6 +24,9 @@ var fragmentSourceDualTextureDrawer string
 //go:embed shader/texture.frag
 var fragmentSourceDrawer string
 
+//go:embed shader/sprite.frag
+var fragmentSourceSpriteDrawer string
+
 //go:embed shader/color_rec.frag
 var fragmentSourceColorRecDrawer string
 

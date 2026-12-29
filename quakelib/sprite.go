@@ -13,7 +13,7 @@ import (
 )
 
 func newSpriteDrawProgram() (*glh.Program, error) {
-	return glh.NewProgram(vertexTextureSource2, fragmentSourceDrawer)
+	return glh.NewProgram(vertexTextureSource2, fragmentSourceSpriteDrawer)
 }
 
 type qSpriteDrawer struct {
@@ -23,6 +23,7 @@ type qSpriteDrawer struct {
 	prog       *glh.Program
 	projection int32
 	modelview  int32
+	alpha      int32
 }
 
 func NewSpriteDrawer() (*qSpriteDrawer, error) {
@@ -45,6 +46,7 @@ func NewSpriteDrawer() (*qSpriteDrawer, error) {
 
 	d.projection = d.prog.GetUniformLocation("projection")
 	d.modelview = d.prog.GetUniformLocation("modelview")
+	d.alpha = d.prog.GetUniformLocation("alpha")
 	return d, nil
 }
 
@@ -60,6 +62,11 @@ func CreateSpriteDrawer() error {
 
 func (r *qRenderer) DrawSpriteModel(e *Entity, m *spr.Model) {
 	const piDiv180 = math32.Pi / 180
+
+	alpha := entAlphaDecode(e.Alpha)
+	if alpha <= 0 {
+		return
+	}
 
 	t := float32(cl.time) + e.SyncBase
 	cf := e.Frame
@@ -112,6 +119,13 @@ func (r *qRenderer) DrawSpriteModel(e *Entity, m *spr.Model) {
 		sUp = vec.Add(vec.Scale(-s, qRefreshRect.viewRight), vec.Scale(c, qRefreshRect.viewUp))
 	}
 
+	if alpha < 1 {
+		gl.DepthMask(false)
+		gl.Enable(gl.BLEND)
+		defer gl.DepthMask(true)
+		defer gl.Disable(gl.BLEND)
+	}
+
 	if sprite.Type == spr.SPR_ORIENTED {
 		gl.PolygonOffset(-1, -1)
 		defer gl.PolygonOffset(0, 0)
@@ -155,6 +169,7 @@ func (r *qRenderer) DrawSpriteModel(e *Entity, m *spr.Model) {
 
 	view.projection.SetAsUniform(spriteDrawer.projection)
 	view.modelView.SetAsUniform(spriteDrawer.modelview)
+	gl.Uniform1f(spriteDrawer.alpha, alpha)
 
 	gl.DrawElements(gl.TRIANGLES, 6, gl.UNSIGNED_INT, gl.PtrOffset(0))
 }

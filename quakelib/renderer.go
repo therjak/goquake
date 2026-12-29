@@ -279,7 +279,7 @@ func entAlphaDecode(a byte) float32 {
 	if a == 0 {
 		return 1
 	}
-	return (float32(a) - 1) - 254
+	return (float32(a) - 1) / 254
 }
 
 func (r *qRenderer) DrawEntitiesOnList(alphaPass bool) {
