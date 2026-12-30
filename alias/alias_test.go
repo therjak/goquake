@@ -240,8 +240,8 @@ func TestAliasCaseInsensitive(t *testing.T) {
 	if err := cb.Execute(); err != nil {
 		t.Fatalf("Execute() err = %v", err)
 	}
-	if len(*al) != 1 {
-		t.Fatalf("len(*al) = %d, want 1", len(*al))
+	if len(al.m) != 1 {
+		t.Fatalf("len(al.m) = %d, want 1", len(al.m))
 	}
 	if got := string(buf.Dump()); got != "  foo: two\n" {
 		t.Errorf("log = %q, want %q", got, "  foo: two\n")
@@ -253,8 +253,8 @@ func TestAliasCaseInsensitive(t *testing.T) {
 	if err := cb.Execute(); err != nil {
 		t.Fatalf("Execute() err = %v", err)
 	}
-	if len(*al) != 0 {
-		t.Fatalf("len(*al) = %d, want 0", len(*al))
+	if len(al.m) != 0 {
+		t.Fatalf("len(al.m) = %d, want 0", len(al.m))
 	}
 	if got := string(buf.Dump()); got != "no alias commands found\n" {
 		t.Errorf("log = %q, want %q", got, "no alias commands found\n")
@@ -309,11 +309,56 @@ func TestEmptyAliasName(t *testing.T) {
 	if err := cb.Execute(); err != nil {
 		t.Fatalf("Execute() err = %v", err)
 	}
-	if len(*al) != 0 {
-		t.Fatalf("len(*al) = %d, want 0", len(*al))
+	if len(al.m) != 0 {
+		t.Fatalf("len(al.m) = %d, want 0", len(al.m))
 	}
 	want := "Alias name cannot be empty\nAlias name cannot be empty\n"
 	if got := string(buf.Dump()); got != want {
 		t.Errorf("log = %q, want %q", got, want)
+	}
+}
+
+func TestZeroValueAliases(t *testing.T) {
+	buf := conlog.NewBuffer(16)
+	orig := conlog.Default()
+	conlog.SetDefault(buf)
+	t.Cleanup(func() { conlog.SetDefault(orig) })
+
+	var al Aliases
+	cmds := cmd.New()
+	if err := al.Commands(cmds); err != nil {
+		t.Fatal(err)
+	}
+	cb := cbuf.CommandBuffer{}
+	ran := 0
+	p := func(_ *cbuf.CommandBuffer, a cbuf.Arguments) (bool, error) {
+		if a.Full() == "ping" {
+			ran++
+			return true, nil
+		}
+		return false, nil
+	}
+	cb.SetCommandExecutors([]cbuf.Efunc{
+		cmds.Execute(),
+		al.Execute(),
+		p,
+	})
+
+	// Operations on zero-value Aliases before any alias is defined.
+	cb.AddText("alias\nalias missing\nunalias missing\nunaliasall\n")
+	if err := cb.Execute(); err != nil {
+		t.Fatalf("Execute() err = %v", err)
+	}
+
+	// Defining, executing, and clearing via unaliasall.
+	cb.AddText("alias a ping\na\nunaliasall\n")
+	if err := cb.Execute(); err != nil {
+		t.Fatalf("Execute() err = %v", err)
+	}
+	if ran != 1 {
+		t.Errorf("ran = %d, want 1", ran)
+	}
+	if len(al.m) != 0 {
+		t.Errorf("len(al.m) = %d, want 0", len(al.m))
 	}
 }

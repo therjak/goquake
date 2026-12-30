@@ -12,7 +12,9 @@ import (
 	"goquake/conlog"
 )
 
-type Aliases map[string]string
+type Aliases struct {
+	m map[string]string
+}
 
 func (al *Aliases) alias() func(a cbuf.Arguments) error {
 	return func(a cbuf.Arguments) error {
@@ -30,20 +32,20 @@ func (al *Aliases) alias() func(a cbuf.Arguments) error {
 }
 
 func (al *Aliases) listAliases() {
-	if len(*al) == 0 {
+	if len(al.m) == 0 {
 		conlog.Printf("no alias commands found\n")
 		return
 	}
-	for _, k := range slices.Sorted(maps.Keys(*al)) {
+	for _, k := range slices.Sorted(maps.Keys(al.m)) {
 		// each alias value ends with a '\n'
-		conlog.Printf("  %s: %s", k, (*al)[k])
+		conlog.Printf("  %s: %s", k, al.m[k])
 	}
-	conlog.Printf("%v alias command(s)\n", len(*al))
+	conlog.Printf("%v alias command(s)\n", len(al.m))
 }
 
 func (al *Aliases) printAlias(arg cbuf.QArg) {
 	name := strings.ToLower(arg.String())
-	if v, ok := (*al)[name]; ok {
+	if v, ok := al.m[name]; ok {
 		conlog.Printf("  %s: %s", name, v)
 	}
 }
@@ -78,7 +80,10 @@ func (al *Aliases) setAlias(args []cbuf.QArg) {
 		return
 	}
 	command := join(args[1:], " ")
-	(*al)[name] = strings.TrimSpace(command) + "\n"
+	if al.m == nil {
+		al.m = make(map[string]string)
+	}
+	al.m[name] = strings.TrimSpace(command) + "\n"
 }
 
 func (al *Aliases) unalias() func(a cbuf.Arguments) error {
@@ -87,8 +92,8 @@ func (al *Aliases) unalias() func(a cbuf.Arguments) error {
 		switch c := len(args); c {
 		case 1:
 			name := strings.ToLower(args[0].String())
-			if _, ok := (*al)[name]; ok {
-				delete(*al, name)
+			if _, ok := al.m[name]; ok {
+				delete(al.m, name)
 			} else {
 				conlog.Printf("No alias named %s\n", name)
 			}
@@ -101,7 +106,7 @@ func (al *Aliases) unalias() func(a cbuf.Arguments) error {
 
 func (al *Aliases) unaliasAll() func(a cbuf.Arguments) error {
 	return func(a cbuf.Arguments) error {
-		*al = make(map[string]string)
+		clear(al.m)
 		return nil
 	}
 }
@@ -120,7 +125,7 @@ func (al *Aliases) Execute() func(cb *cbuf.CommandBuffer, a cbuf.Arguments) (boo
 			return false, nil
 		}
 		name := strings.ToLower(args[0].String())
-		if v, ok := (*al)[name]; ok {
+		if v, ok := al.m[name]; ok {
 			gen := cb.ExecutionGen()
 			if cb != lastCB || gen != lastGen {
 				lastCB = cb
@@ -156,6 +161,7 @@ func (al *Aliases) Commands(c *cmd.Commands) error {
 }
 
 func New() *Aliases {
-	a := make(Aliases)
-	return &a
+	return &Aliases{
+		m: make(map[string]string),
+	}
 }
