@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 )
 
 type header struct {
@@ -36,7 +37,7 @@ type qfile struct {
 // Open returns a io.SectionReader or nil if the pak has no entry with the
 // provided name.
 func (p *Pack) Open(name string) (*io.SectionReader, error) {
-	q, ok := p.files[name]
+	q, ok := p.files[strings.ToLower(name)]
 	if !ok {
 		return nil, os.ErrNotExist
 	}
@@ -84,7 +85,7 @@ func (p *Pack) init() error {
 			return err
 		}
 		n := bytes.IndexByte(e.Name[:], 0)
-		name := string(e.Name[:n])
+		name := strings.ToLower(string(e.Name[:n]))
 		if p.files[name] != nil {
 			return errors.New("files in pack are not unique")
 		}

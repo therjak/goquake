@@ -47,4 +47,15 @@ func TestPak(t *testing.T) {
 		t.Errorf("f5 contents is '%v'", string(b5))
 	}
 
+	// Case-insensitive lookups
+	for _, name := range []string{"DOC1.TXT", "Doc1.Txt", "TESTDIR/DOC4.TXT"} {
+		f, err := p.Open(name)
+		if err != nil {
+			t.Errorf("Open(%q) failed: %v", name, err)
+			continue
+		}
+		if _, err := io.ReadAll(f); err != nil {
+			t.Errorf("ReadAll(%q) failed: %v", name, err)
+		}
+	}
 }
