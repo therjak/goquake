@@ -61,13 +61,14 @@ func join(a []cbuf.QArg, sep string) string {
 		n += len(a[i].String())
 	}
 
-	b := make([]byte, n)
-	bp := copy(b, a[0].String())
+	var b strings.Builder
+	b.Grow(n)
+	b.WriteString(a[0].String())
 	for _, s := range a[1:] {
-		bp += copy(b[bp:], sep)
-		bp += copy(b[bp:], s.String())
+		b.WriteString(sep)
+		b.WriteString(s.String())
 	}
-	return string(b)
+	return b.String()
 }
 
 func (al *Aliases) setAlias(args []cbuf.QArg) {
