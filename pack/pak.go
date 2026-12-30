@@ -62,6 +62,12 @@ func newPack(name string) (*Pack, error) {
 }
 
 func (p *Pack) init() error {
+	fi, err := p.f.Stat()
+	if err != nil {
+		return err
+	}
+	fileSize := fi.Size()
+
 	var h header
 	if err := binary.Read(p.f, binary.LittleEndian, &h); err != nil {
 		return err
@@ -70,22 +76,35 @@ func (p *Pack) init() error {
 	if !bytes.Equal(magic, h.ID[:]) {
 		return errors.New("Not a pack")
 	}
-	r, err := p.f.Seek(int64(h.Offset), 0)
+	const entrySize = 64 // Sizeof(entry)
+	if h.Offset < 0 || h.Size < 0 || h.Size%entrySize != 0 {
+		return errors.New("invalid pack directory")
+	}
+	if int64(h.Offset)+int64(h.Size) > fileSize {
+		return errors.New("pack directory out of bounds")
+	}
+	r, err := p.f.Seek(int64(h.Offset), io.SeekStart)
 	if err != nil {
 		return err
 	}
 	if r != int64(h.Offset) {
 		return errors.New("Not long enough")
 	}
-	filenum := h.Size / 64 // 64 is Sizeof(entry)
+	filenum := h.Size / entrySize
 	p.files = make(map[string]*qfile, filenum)
 	for range filenum {
 		var e entry
 		if err := binary.Read(p.f, binary.LittleEndian, &e); err != nil {
 			return err
 		}
-		n := bytes.IndexByte(e.Name[:], 0)
-		name := strings.ToLower(string(e.Name[:n]))
+		if e.Offset < 0 || e.Size < 0 || int64(e.Offset)+int64(e.Size) > fileSize {
+			return errors.New("pack entry out of bounds")
+		}
+		nameBytes := e.Name[:]
+		if n := bytes.IndexByte(nameBytes, 0); n >= 0 {
+			nameBytes = nameBytes[:n]
+		}
+		name := strings.ToLower(string(nameBytes))
 		if p.files[name] != nil {
 			return errors.New("files in pack are not unique")
 		}
