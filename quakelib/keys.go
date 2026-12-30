@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unsafe"
 
 	"goquake/cbuf"
 	"goquake/conlog"
@@ -44,7 +43,7 @@ func (k *qKeyInput) Cursor() *QPic {
 }
 
 func (k *qKeyInput) String() string {
-	return *(*string)(unsafe.Pointer(&k.buf))
+	return string(k.buf)
 }
 
 func (k *qKeyInput) consoleKeyEvent(key kc.KeyCode) {
