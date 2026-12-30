@@ -6,7 +6,7 @@ import (
 	"log"
 	"log/slog"
 	"os"
-	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -242,7 +242,7 @@ func init() {
 }
 
 func (c *qconsole) dump() {
-	fn := path.Join(filesystem.GameDir(), "condump.txt")
+	fn := filepath.Join(filesystem.GameDir(), "condump.txt")
 	err := os.MkdirAll(filesystem.GameDir(), os.ModePerm)
 	if err != nil {
 		conlog.Printf("Could not create directory")

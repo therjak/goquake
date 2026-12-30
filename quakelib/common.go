@@ -9,6 +9,7 @@ import (
 
 	"goquake/cbuf"
 	cmdl "goquake/commandline"
+	"goquake/conlog"
 	"goquake/cvar"
 	"goquake/cvars"
 	"goquake/filesystem"
@@ -26,12 +27,20 @@ func init() {
 }
 
 func CmdPath(a cbuf.Arguments) error {
-	// TODO
-	log.Printf("path called")
+	conlog.Printf("Current search path:\n")
+	for _, p := range filesystem.SearchPaths() {
+		conlog.Printf("%s\n", p)
+	}
 	return nil
 }
+
 func CmdGame(args cbuf.Arguments) error {
-	// TODO
+	a := args.Args()
+	if len(a) < 2 {
+		conlog.Printf("\"game\" is %q\n", filepath.Base(filesystem.GameDir()))
+		return nil
+	}
+	conlog.Printf("changing game directory at runtime is not supported; use -game %s\n", a[1].String())
 	return nil
 }
 
@@ -50,14 +59,16 @@ func filesystemInit() {
 
 	filesystem.UseBaseDir(baseDirectory)
 
-	// g := cmdl.Game()
 	var gameDir string
-	if cmdl.Rogue() /*|| game == "rogue"*/ {
+	if cmdl.Rogue() {
 		gameDir = "rogue"
-	} else if cmdl.Hipnotic() /*|| game == "hipnotic"*/ {
+	} else if cmdl.Hipnotic() {
 		gameDir = "hipnotic"
-	} else if cmdl.Quoth() /*|| game == "quoth"*/ {
+	} else if cmdl.Quoth() {
 		gameDir = "quoth"
+	}
+	if g := cmdl.Game(); g != "" {
+		gameDir = g
 	}
 	if gameDir != "" {
 		if err := filesystem.UseGameDir(gameDir); err != nil {
