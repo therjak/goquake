@@ -71,7 +71,7 @@ func (h *History) Save() error {
 	fullname := filepath.Join(filesystem.BaseDir(), historyFilename)
 	l := min(len(h.txt), maxHistory)
 	data := protos.History_builder{
-		Entries: h.txt[:l],
+		Entries: h.txt[len(h.txt)-l:],
 	}.Build()
 	out, err := proto.Marshal(data)
 	if err != nil {

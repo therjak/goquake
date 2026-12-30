@@ -5,6 +5,8 @@ package history
 import (
 	"fmt"
 	"testing"
+
+	"goquake/filesystem"
 )
 
 func TestEmpty(t *testing.T) {
@@ -101,5 +103,36 @@ func TestUpDown(t *testing.T) {
 	got = h.String()
 	if got != want {
 		t.Errorf("String() = %q, want %q", got, want)
+	}
+}
+
+func TestSaveKeepsNewest(t *testing.T) {
+	filesystem.UseBaseDir(t.TempDir())
+
+	h := &History{}
+	total := maxHistory + 10
+	for i := range total {
+		h.Add(fmt.Sprintf("line%d", i))
+	}
+	if err := h.Save(); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+
+	loaded := &History{}
+	if err := loaded.Load(); err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if len(loaded.txt) != maxHistory {
+		t.Fatalf("len(loaded.txt) = %d, want %d", len(loaded.txt), maxHistory)
+	}
+	loaded.Up()
+	if got, want := loaded.String(), fmt.Sprintf("line%d", total-1); got != want {
+		t.Errorf("newest entry = %q, want %q", got, want)
+	}
+	for range maxHistory {
+		loaded.Up()
+	}
+	if got, want := loaded.String(), fmt.Sprintf("line%d", total-maxHistory); got != want {
+		t.Errorf("oldest kept entry = %q, want %q", got, want)
 	}
 }
