@@ -40,7 +40,7 @@ func (al *Aliases) listAliases() {
 }
 
 func (al *Aliases) printAlias(arg cbuf.QArg) {
-	name := arg.String()
+	name := strings.ToLower(arg.String())
 	if v, ok := (*al)[name]; ok {
 		conlog.Printf("  %s: %s", name, v)
 	}
@@ -70,9 +70,9 @@ func join(a []cbuf.QArg, sep string) string {
 func (al *Aliases) setAlias(args []cbuf.QArg) {
 	// join the parts, the parts have '"' already removed
 	// len(args) > 1,
-	name := args[0]
+	name := strings.ToLower(args[0].String())
 	command := join(args[1:], " ")
-	(*al)[name.String()] = strings.TrimSpace(command) + "\n"
+	(*al)[name] = strings.TrimSpace(command) + "\n"
 }
 
 func (al *Aliases) unalias() func(a cbuf.Arguments) error {
@@ -80,7 +80,7 @@ func (al *Aliases) unalias() func(a cbuf.Arguments) error {
 		args := a.Args()[1:]
 		switch c := len(args); c {
 		case 1:
-			name := args[0].String()
+			name := strings.ToLower(args[0].String())
 			if _, ok := (*al)[name]; ok {
 				delete(*al, name)
 			} else {
@@ -113,7 +113,7 @@ func (al *Aliases) Execute() func(cb *cbuf.CommandBuffer, a cbuf.Arguments) (boo
 		if len(args) < 1 {
 			return false, nil
 		}
-		name := args[0].String()
+		name := strings.ToLower(args[0].String())
 		if v, ok := (*al)[name]; ok {
 			gen := cb.ExecutionGen()
 			if cb != lastCB || gen != lastGen {

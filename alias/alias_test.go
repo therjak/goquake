@@ -203,3 +203,60 @@ func TestAliasWaitLoopAllowed(t *testing.T) {
 		t.Errorf("log = %q, want empty", got)
 	}
 }
+
+func TestAliasCaseInsensitive(t *testing.T) {
+	buf := conlog.NewBuffer(16)
+	orig := conlog.Default()
+	conlog.SetDefault(buf)
+	t.Cleanup(func() { conlog.SetDefault(orig) })
+
+	al := New()
+	cmds := cmd.New()
+	if err := al.Commands(cmds); err != nil {
+		t.Fatal(err)
+	}
+	cb := cbuf.CommandBuffer{}
+	var ran []string
+	p := func(_ *cbuf.CommandBuffer, a cbuf.Arguments) (bool, error) {
+		ran = append(ran, a.Full())
+		return true, nil
+	}
+	cb.SetCommandExecutors([]cbuf.Efunc{
+		cmds.Execute(),
+		al.Execute(),
+		p,
+	})
+
+	cb.AddText("alias Foo one\nfoo\nFOO\nFoo\n")
+	if err := cb.Execute(); err != nil {
+		t.Fatalf("Execute() err = %v", err)
+	}
+	if len(ran) != 3 || ran[0] != "one" || ran[1] != "one" || ran[2] != "one" {
+		t.Fatalf("ran = %v, want [one one one]", ran)
+	}
+
+	// Overwrite with different casing updates the same entry.
+	cb.AddText("alias FOO two\nalias fOo\n")
+	if err := cb.Execute(); err != nil {
+		t.Fatalf("Execute() err = %v", err)
+	}
+	if len(*al) != 1 {
+		t.Fatalf("len(*al) = %d, want 1", len(*al))
+	}
+	if got := string(buf.Dump()); got != "  foo: two\n" {
+		t.Errorf("log = %q, want %q", got, "  foo: two\n")
+	}
+
+	// Unalias with different casing deletes the entry.
+	buf.Clear()
+	cb.AddText("unalias FoO\nalias\n")
+	if err := cb.Execute(); err != nil {
+		t.Fatalf("Execute() err = %v", err)
+	}
+	if len(*al) != 0 {
+		t.Fatalf("len(*al) = %d, want 0", len(*al))
+	}
+	if got := string(buf.Dump()); got != "no alias commands found\n" {
+		t.Errorf("log = %q, want %q", got, "no alias commands found\n")
+	}
+}
