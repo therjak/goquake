@@ -3,6 +3,8 @@
 package alias
 
 import (
+	"maps"
+	"slices"
 	"strings"
 
 	"goquake/cbuf"
@@ -32,9 +34,9 @@ func (al *Aliases) listAliases() {
 		conlog.Printf("no alias commands found\n")
 		return
 	}
-	for k, v := range *al {
+	for _, k := range slices.Sorted(maps.Keys(*al)) {
 		// each alias value ends with a '\n'
-		conlog.Printf("  %s: %s", k, v)
+		conlog.Printf("  %s: %s", k, (*al)[k])
 	}
 	conlog.Printf("%v alias command(s)\n", len(*al))
 }

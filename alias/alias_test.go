@@ -260,3 +260,30 @@ func TestAliasCaseInsensitive(t *testing.T) {
 		t.Errorf("log = %q, want %q", got, "no alias commands found\n")
 	}
 }
+
+func TestListAliasesSorted(t *testing.T) {
+	buf := conlog.NewBuffer(16)
+	orig := conlog.Default()
+	conlog.SetDefault(buf)
+	t.Cleanup(func() { conlog.SetDefault(orig) })
+
+	al := New()
+	cmds := cmd.New()
+	if err := al.Commands(cmds); err != nil {
+		t.Fatal(err)
+	}
+	cb := cbuf.CommandBuffer{}
+	cb.SetCommandExecutors([]cbuf.Efunc{
+		cmds.Execute(),
+		al.Execute(),
+	})
+
+	cb.AddText("alias zeta cmd3\nalias alpha cmd1\nalias mid cmd2\nalias\n")
+	if err := cb.Execute(); err != nil {
+		t.Fatalf("Execute() err = %v", err)
+	}
+	want := "  alpha: cmd1\n  mid: cmd2\n  zeta: cmd3\n3 alias command(s)\n"
+	if got := string(buf.Dump()); got != want {
+		t.Errorf("log = %q, want %q", got, want)
+	}
+}
