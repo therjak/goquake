@@ -97,11 +97,11 @@ func (k *qKeyInput) consoleKeyEvent(key kc.KeyCode) {
 		}
 	case kc.UPARROW:
 		history.Up()
-		k.buf = []byte(history.String())
+		k.buf = []byte(history.Current())
 		k.cursorXPos = len(k.buf)
 	case kc.DOWNARROW:
 		history.Down()
-		k.buf = []byte(history.String())
+		k.buf = []byte(history.Current())
 		k.cursorXPos = len(k.buf)
 	case kc.INS:
 		k.insert = !k.insert

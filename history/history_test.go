@@ -12,9 +12,9 @@ import (
 func TestEmpty(t *testing.T) {
 	h := History{}
 	want := ""
-	got := h.String()
+	got := h.Current()
 	if got != want {
-		t.Errorf("empty String() = %q, want %q", got, want)
+		t.Errorf("empty Current() = %q, want %q", got, want)
 	}
 }
 
@@ -22,9 +22,9 @@ func TestEmptyUp(t *testing.T) {
 	h := History{}
 	h.Up()
 	want := ""
-	got := h.String()
+	got := h.Current()
 	if got != want {
-		t.Errorf("empty after Up String() = %q, want %q", got, want)
+		t.Errorf("empty after Up Current() = %q, want %q", got, want)
 	}
 }
 
@@ -32,9 +32,9 @@ func TestEmptyDown(t *testing.T) {
 	h := History{}
 	h.Down()
 	want := ""
-	got := h.String()
+	got := h.Current()
 	if got != want {
-		t.Errorf("empty after Down String() = %q, want %q", got, want)
+		t.Errorf("empty after Down Current() = %q, want %q", got, want)
 	}
 }
 
@@ -45,34 +45,34 @@ func TestAdd(t *testing.T) {
 	h.Add(l0)
 	// expect the 'empty' head
 	want := ""
-	got := h.String()
+	got := h.Current()
 	if got != want {
-		t.Errorf("String() = %q, want %q", got, want)
+		t.Errorf("Current() = %q, want %q", got, want)
 	}
 	h.Up()
 	want = l0
-	got = h.String()
+	got = h.Current()
 	if got != want {
-		t.Errorf("String() = %q, want %q", got, want)
+		t.Errorf("Current() = %q, want %q", got, want)
 	}
 	h.Add(l1)
 	h.Up()
 	want = l1
-	got = h.String()
+	got = h.Current()
 	if got != want {
-		t.Errorf("String() = %q, want %q", got, want)
+		t.Errorf("Current() = %q, want %q", got, want)
 	}
 	h.Up()
 	want = l0
-	got = h.String()
+	got = h.Current()
 	if got != want {
-		t.Errorf("String() = %q, want %q", got, want)
+		t.Errorf("Current() = %q, want %q", got, want)
 	}
 	h.Up()
 	want = l0
-	got = h.String()
+	got = h.Current()
 	if got != want {
-		t.Errorf("String() = %q, want %q", got, want)
+		t.Errorf("Current() = %q, want %q", got, want)
 	}
 }
 
@@ -88,21 +88,21 @@ func TestUpDown(t *testing.T) {
 	h := testHistory()
 	h.Up()
 	want := "line9"
-	got := h.String()
+	got := h.Current()
 	if got != want {
-		t.Errorf("String() = %q, want %q", got, want)
+		t.Errorf("Current() = %q, want %q", got, want)
 	}
 	h.Up()
 	want = "line8"
-	got = h.String()
+	got = h.Current()
 	if got != want {
-		t.Errorf("String() = %q, want %q", got, want)
+		t.Errorf("Current() = %q, want %q", got, want)
 	}
 	h.Down()
 	want = "line9"
-	got = h.String()
+	got = h.Current()
 	if got != want {
-		t.Errorf("String() = %q, want %q", got, want)
+		t.Errorf("Current() = %q, want %q", got, want)
 	}
 }
 
@@ -113,6 +113,9 @@ func TestSaveKeepsNewest(t *testing.T) {
 	total := maxHistory + 10
 	for i := range total {
 		h.Add(fmt.Sprintf("line%d", i))
+	}
+	if len(h.txt) != maxHistory {
+		t.Fatalf("len(h.txt) = %d, want %d", len(h.txt), maxHistory)
 	}
 	if err := h.Save(); err != nil {
 		t.Fatalf("Save() error = %v", err)
@@ -126,13 +129,13 @@ func TestSaveKeepsNewest(t *testing.T) {
 		t.Fatalf("len(loaded.txt) = %d, want %d", len(loaded.txt), maxHistory)
 	}
 	loaded.Up()
-	if got, want := loaded.String(), fmt.Sprintf("line%d", total-1); got != want {
+	if got, want := loaded.Current(), fmt.Sprintf("line%d", total-1); got != want {
 		t.Errorf("newest entry = %q, want %q", got, want)
 	}
 	for range maxHistory {
 		loaded.Up()
 	}
-	if got, want := loaded.String(), fmt.Sprintf("line%d", total-maxHistory); got != want {
+	if got, want := loaded.Current(), fmt.Sprintf("line%d", total-maxHistory); got != want {
 		t.Errorf("oldest kept entry = %q, want %q", got, want)
 	}
 }
@@ -148,8 +151,8 @@ func TestAddIgnoresEmptyAndConsecutiveDuplicates(t *testing.T) {
 	h.Add("map e1m1")
 	h.Up()
 	h.Add("")
-	if got := h.String(); got != "" {
-		t.Errorf("String() after Add empty = %q, want \"\"", got)
+	if got := h.Current(); got != "" {
+		t.Errorf("Current() after Add empty = %q, want \"\"", got)
 	}
 
 	h.Up()
@@ -157,8 +160,8 @@ func TestAddIgnoresEmptyAndConsecutiveDuplicates(t *testing.T) {
 	if len(h.txt) != 1 {
 		t.Fatalf("len(h.txt) after duplicate = %d, want 1", len(h.txt))
 	}
-	if got := h.String(); got != "" {
-		t.Errorf("String() after Add duplicate = %q, want \"\"", got)
+	if got := h.Current(); got != "" {
+		t.Errorf("Current() after Add duplicate = %q, want \"\"", got)
 	}
 
 	h.Add("noclip")

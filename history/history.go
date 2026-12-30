@@ -24,7 +24,7 @@ type History struct {
 	idx int
 }
 
-func (h *History) String() string {
+func (h *History) Current() string {
 	if len(h.txt) == h.idx {
 		return ""
 	}
@@ -46,6 +46,12 @@ func (h *History) Down() {
 func (h *History) Add(s string) {
 	if strings.TrimSpace(s) != "" && (len(h.txt) == 0 || h.txt[len(h.txt)-1] != s) {
 		h.txt = append(h.txt, s)
+		if len(h.txt) > maxHistory {
+			n := len(h.txt) - maxHistory
+			copy(h.txt, h.txt[n:])
+			clear(h.txt[maxHistory:])
+			h.txt = h.txt[:maxHistory]
+		}
 	}
 	h.idx = len(h.txt)
 }
@@ -71,7 +77,8 @@ func (h *History) Load() error {
 }
 
 func (h *History) Save() error {
-	fullname := filepath.Join(filesystem.BaseDir(), historyFilename)
+	dir := filesystem.BaseDir()
+	fullname := filepath.Join(dir, historyFilename)
 	l := min(len(h.txt), maxHistory)
 	data := protos.History_builder{
 		Entries: h.txt[len(h.txt)-l:],
@@ -80,7 +87,22 @@ func (h *History) Save() error {
 	if err != nil {
 		return fmt.Errorf("failed to encode history")
 	}
-	if err := os.WriteFile(fullname, out, 0660); err != nil {
+	tmp, err := os.CreateTemp(dir, historyFilename+".tmp.*")
+	if err != nil {
+		return fmt.Errorf("failed to write history file")
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(out); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return fmt.Errorf("failed to write history file")
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return fmt.Errorf("failed to write history file")
+	}
+	if err := os.Rename(tmpName, fullname); err != nil {
+		os.Remove(tmpName)
 		return fmt.Errorf("failed to write history file")
 	}
 	return nil
