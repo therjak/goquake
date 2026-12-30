@@ -72,39 +72,39 @@ func (p *Pack) init() error {
 	}
 	fileSize := fi.Size()
 
-	var h header
-	if err := binary.Read(p.f, binary.LittleEndian, &h); err != nil {
+	var hbuf [12]byte
+	if _, err := p.f.ReadAt(hbuf[:], 0); err != nil {
 		return err
 	}
-	magic := []byte("PACK")
-	if !bytes.Equal(magic, h.ID[:]) {
+	if !bytes.Equal([]byte("PACK"), hbuf[:4]) {
 		return errors.New("Not a pack")
 	}
-	const entrySize = 64 // Sizeof(entry)
-	if h.Offset < 0 || h.Size < 0 || h.Size%entrySize != 0 {
+	dirOffset := int32(binary.LittleEndian.Uint32(hbuf[4:8]))
+	dirSize := int32(binary.LittleEndian.Uint32(hbuf[8:12]))
+	const (
+		entryNameSize = 56
+		entrySize     = 64 // Sizeof(entry)
+	)
+	if dirOffset < 0 || dirSize < 0 || dirSize%entrySize != 0 {
 		return errors.New("invalid pack directory")
 	}
-	if int64(h.Offset)+int64(h.Size) > fileSize {
+	if int64(dirOffset)+int64(dirSize) > fileSize {
 		return errors.New("pack directory out of bounds")
 	}
-	r, err := p.f.Seek(int64(h.Offset), io.SeekStart)
-	if err != nil {
+	dir := make([]byte, dirSize)
+	if _, err := p.f.ReadAt(dir, int64(dirOffset)); err != nil {
 		return err
 	}
-	if r != int64(h.Offset) {
-		return errors.New("Not long enough")
-	}
-	filenum := h.Size / entrySize
+	filenum := int(dirSize / entrySize)
 	p.files = make(map[string]*qfile, filenum)
-	for range filenum {
-		var e entry
-		if err := binary.Read(p.f, binary.LittleEndian, &e); err != nil {
-			return err
-		}
-		if e.Offset < 0 || e.Size < 0 || int64(e.Offset)+int64(e.Size) > fileSize {
+	for i := 0; i < len(dir); i += entrySize {
+		rec := dir[i : i+entrySize]
+		offset := int32(binary.LittleEndian.Uint32(rec[entryNameSize : entryNameSize+4]))
+		size := int32(binary.LittleEndian.Uint32(rec[entryNameSize+4 : entrySize]))
+		if offset < 0 || size < 0 || int64(offset)+int64(size) > fileSize {
 			return errors.New("pack entry out of bounds")
 		}
-		nameBytes := e.Name[:]
+		nameBytes := rec[:entryNameSize]
 		if n := bytes.IndexByte(nameBytes, 0); n >= 0 {
 			nameBytes = nameBytes[:n]
 		}
@@ -113,8 +113,8 @@ func (p *Pack) init() error {
 			return errors.New("files in pack are not unique")
 		}
 		p.files[name] = &qfile{
-			offset: int64(e.Offset),
-			size:   int64(e.Size),
+			offset: int64(offset),
+			size:   int64(size),
 		}
 	}
 	return nil
