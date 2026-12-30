@@ -14,9 +14,12 @@ type CommandBuffer struct {
 	// toogle to add a wait to Cbuf_Execute,
 	// causing the following commands to be executed one frame later
 	wait bool
+
+	execGen uint64
 }
 
 func (c *CommandBuffer) Execute() error {
+	c.execGen++
 	for len(c.buf) > 0 {
 		i := 0
 		quote := false
@@ -89,6 +92,11 @@ func (c *CommandBuffer) Clear() {
 	c.wait = false
 }
 
+func (c *CommandBuffer) ExecutionGen() uint64 {
+	return c.execGen
+}
+
 func (c *CommandBuffer) ExecuteCommand(s string) error {
+	c.execGen++
 	return c.ex.execute(c, s)
 }

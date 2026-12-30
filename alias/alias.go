@@ -100,7 +100,14 @@ func (al *Aliases) unaliasAll() func(a cbuf.Arguments) error {
 	}
 }
 
+const maxAliasLoops = 64
+
 func (al *Aliases) Execute() func(cb *cbuf.CommandBuffer, a cbuf.Arguments) (bool, error) {
+	var (
+		lastCB     *cbuf.CommandBuffer
+		lastGen    uint64
+		aliasCount int
+	)
 	return func(cb *cbuf.CommandBuffer, a cbuf.Arguments) (bool, error) {
 		args := a.Args()
 		if len(args) < 1 {
@@ -108,6 +115,20 @@ func (al *Aliases) Execute() func(cb *cbuf.CommandBuffer, a cbuf.Arguments) (boo
 		}
 		name := args[0].String()
 		if v, ok := (*al)[name]; ok {
+			gen := cb.ExecutionGen()
+			if cb != lastCB || gen != lastGen {
+				lastCB = cb
+				lastGen = gen
+				aliasCount = 0
+			}
+			if aliasCount >= maxAliasLoops {
+				if aliasCount == maxAliasLoops {
+					conlog.Printf("Alias loop detected\n")
+					aliasCount++
+				}
+				return true, nil
+			}
+			aliasCount++
 			cb.InsertText(v)
 			return true, nil
 		}

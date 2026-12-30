@@ -81,3 +81,125 @@ func TestPrintAlias(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+func TestAliasLoopDetection(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup string
+		run   string
+	}{
+		{
+			name:  "self recursion",
+			setup: "alias loop loop\n",
+			run:   "loop; after\n",
+		},
+		{
+			name:  "mutual recursion",
+			setup: "alias a b\nalias b a\n",
+			run:   "a; after\n",
+		},
+		{
+			name:  "branching recursion",
+			setup: "alias fork \"fork; fork\"\n",
+			run:   "fork; after\n",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := conlog.NewBuffer(16)
+			orig := conlog.Default()
+			conlog.SetDefault(buf)
+			t.Cleanup(func() { conlog.SetDefault(orig) })
+
+			al := New()
+			cmds := cmd.New()
+			if err := al.Commands(cmds); err != nil {
+				t.Fatal(err)
+			}
+			cb := cbuf.CommandBuffer{}
+			afterCount := 0
+			p := func(_ *cbuf.CommandBuffer, a cbuf.Arguments) (bool, error) {
+				if a.Args()[0].String() == "after" {
+					afterCount++
+					return true, nil
+				}
+				return false, nil
+			}
+			cb.SetCommandExecutors([]cbuf.Efunc{
+				cmds.Execute(),
+				al.Execute(),
+				p,
+			})
+
+			cb.AddText(tc.setup)
+			if err := cb.Execute(); err != nil {
+				t.Fatalf("setup Execute() err = %v", err)
+			}
+			cb.AddText(tc.run)
+			if err := cb.Execute(); err != nil {
+				t.Fatalf("run Execute() err = %v", err)
+			}
+			if got := string(buf.Dump()); got != "Alias loop detected\n" {
+				t.Errorf("log = %q, want %q", got, "Alias loop detected\n")
+			}
+			if afterCount != 1 {
+				t.Errorf("afterCount = %d, want 1", afterCount)
+			}
+
+			// Normal aliases continue working on subsequent Execute calls.
+			buf.Clear()
+			cb.AddText("alias ok after\nok\n")
+			if err := cb.Execute(); err != nil {
+				t.Fatalf("recovery Execute() err = %v", err)
+			}
+			if got := string(buf.Dump()); got != "" {
+				t.Errorf("recovery log = %q, want empty", got)
+			}
+			if afterCount != 2 {
+				t.Errorf("afterCount after recovery = %d, want 2", afterCount)
+			}
+		})
+	}
+}
+
+func TestAliasWaitLoopAllowed(t *testing.T) {
+	buf := conlog.NewBuffer(16)
+	orig := conlog.Default()
+	conlog.SetDefault(buf)
+	t.Cleanup(func() { conlog.SetDefault(orig) })
+
+	al := New()
+	cmds := cmd.New()
+	if err := al.Commands(cmds); err != nil {
+		t.Fatal(err)
+	}
+	cb := cbuf.CommandBuffer{}
+	ticks := 0
+	p := func(_ *cbuf.CommandBuffer, a cbuf.Arguments) (bool, error) {
+		if a.Args()[0].String() == "tick" {
+			ticks++
+			return true, nil
+		}
+		return false, nil
+	}
+	cb.SetCommandExecutors([]cbuf.Efunc{
+		cmds.Execute(),
+		al.Execute(),
+		p,
+	})
+
+	cb.AddText("alias loop \"tick; wait; loop\"\nloop\n")
+	frames := maxAliasLoops + 10
+	for range frames {
+		if err := cb.Execute(); err != nil {
+			t.Fatalf("Execute() err = %v", err)
+		}
+	}
+	if ticks != frames {
+		t.Errorf("ticks = %d, want %d", ticks, frames)
+	}
+	if got := string(buf.Dump()); got != "" {
+		t.Errorf("log = %q, want empty", got)
+	}
+}
