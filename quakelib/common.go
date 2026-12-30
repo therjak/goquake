@@ -51,11 +51,17 @@ func filesystemInit() {
 	filesystem.UseBaseDir(baseDirectory)
 
 	// g := cmdl.Game()
+	var gameDir string
 	if cmdl.Rogue() /*|| game == "rogue"*/ {
-		filesystem.UseGameDir("rogue")
+		gameDir = "rogue"
 	} else if cmdl.Hipnotic() /*|| game == "hipnotic"*/ {
-		filesystem.UseGameDir("hipnotic")
+		gameDir = "hipnotic"
 	} else if cmdl.Quoth() /*|| game == "quoth"*/ {
-		filesystem.UseGameDir("quoth")
+		gameDir = "quoth"
+	}
+	if gameDir != "" {
+		if err := filesystem.UseGameDir(gameDir); err != nil {
+			log.Fatalf("Could not set game dir %q: %v", gameDir, err)
+		}
 	}
 }

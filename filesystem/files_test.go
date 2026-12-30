@@ -35,7 +35,9 @@ func TestPackFileSystem(t *testing.T) {
 
 func TestFilesystemOrder(t *testing.T) {
 	UseBaseDir("")
-	UseGameDir("testdir")
+	if err := UseGameDir("testdir"); err != nil {
+		t.Fatalf("UseGameDir(testdir): %v", err)
+	}
 	f, err := Open("doc1.txt")
 	if err != nil {
 		t.Fatalf("No file doc1: %v", err)
@@ -52,7 +54,9 @@ func TestFilesystemOrder(t *testing.T) {
 
 func TestFilesystemPak(t *testing.T) {
 	UseBaseDir("")
-	UseGameDir("testdir")
+	if err := UseGameDir("testdir"); err != nil {
+		t.Fatalf("UseGameDir(testdir): %v", err)
+	}
 	f, err := Open("doc2.txt")
 	if err != nil {
 		t.Fatalf("No file doc2: %v", err)
@@ -69,7 +73,9 @@ func TestFilesystemPak(t *testing.T) {
 
 func TestFilesystemOs(t *testing.T) {
 	UseBaseDir("")
-	UseGameDir("testdir")
+	if err := UseGameDir("testdir"); err != nil {
+		t.Fatalf("UseGameDir(testdir): %v", err)
+	}
 	f, err := Open("doc5.txt")
 	if err != nil {
 		t.Fatalf("No file doc5: %v", err)
@@ -114,15 +120,32 @@ func TestSearchPathsAndGameDir(t *testing.T) {
 	}
 
 	// UseGameDir("id1") should not duplicate id1.
-	UseGameDir("id1")
+	if err := UseGameDir("id1"); err != nil {
+		t.Fatalf("UseGameDir(id1): %v", err)
+	}
 	if got, want := SearchPaths(), []string{id1}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("SearchPaths after UseGameDir(id1): got %v, want %v", got, want)
 	}
 
 	// UseGameDir("mod") should prioritize mod over id1.
-	UseGameDir("mod")
+	if err := UseGameDir("mod"); err != nil {
+		t.Fatalf("UseGameDir(mod): %v", err)
+	}
 	if got, want := SearchPaths(), []string{mod, id1}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("SearchPaths after UseGameDir(mod): got %v, want %v", got, want)
+	}
+
+	// Invalid game directories must be rejected without modifying state.
+	for _, invalid := range []string{"", ".", "..", "../outside", "..\\outside", "/etc", "a/b", "a\\b", "C:mod"} {
+		if err := UseGameDir(invalid); err == nil {
+			t.Errorf("UseGameDir(%q) succeeded, want error", invalid)
+		}
+	}
+	if got, want := GameDir(), mod; got != want {
+		t.Fatalf("GameDir after invalid UseGameDir: got %q, want %q", got, want)
+	}
+	if got, want := SearchPaths(), []string{mod, id1}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("SearchPaths after invalid UseGameDir: got %v, want %v", got, want)
 	}
 	b, err = ReadFile("a.txt")
 	if err != nil || string(b) != "from mod" {

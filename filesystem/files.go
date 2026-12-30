@@ -178,7 +178,10 @@ func UseBaseDir(dir string) {
 	searchPaths = paths
 }
 
-func UseGameDir(dir string) {
+func UseGameDir(dir string) error {
+	if dir == "" || dir == "." || dir == ".." || strings.ContainsAny(dir, "/\\:") {
+		return fmt.Errorf("invalid game directory %q", dir)
+	}
 	mutex.Lock()
 	defer mutex.Unlock()
 	closePaths(searchPaths)
@@ -190,6 +193,7 @@ func UseGameDir(dir string) {
 	}
 	slices.Reverse(paths)
 	searchPaths = paths
+	return nil
 }
 
 func addDir(paths []searchPath, dir string) []searchPath {
