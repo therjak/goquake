@@ -170,3 +170,20 @@ func TestAddIgnoresEmptyAndConsecutiveDuplicates(t *testing.T) {
 		t.Fatalf("len(h.txt) after non-consecutive duplicate = %d, want 3", len(h.txt))
 	}
 }
+
+func TestBottom(t *testing.T) {
+	h := testHistory()
+	h.Up()
+	h.Up()
+	if got := h.Current(); got != "line8" {
+		t.Fatalf("Current() = %q, want %q", got, "line8")
+	}
+	h.Bottom()
+	if got := h.Current(); got != "" {
+		t.Errorf("Current() after Bottom() = %q, want \"\"", got)
+	}
+	h.Up()
+	if got := h.Current(); got != "line9" {
+		t.Errorf("Current() after Bottom() then Up() = %q, want %q", got, "line9")
+	}
+}

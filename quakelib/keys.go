@@ -113,6 +113,7 @@ func (k *qKeyInput) consoleKeyEvent(key kc.KeyCode) {
 		if keyDown[kc.CTRL] {
 			k.buf = k.buf[:0]
 			k.cursorXPos = 0
+			history.Bottom()
 		}
 	}
 }

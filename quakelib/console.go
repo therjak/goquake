@@ -150,7 +150,7 @@ func (c *qconsole) Toggle() {
 	if keyDestination == keys.Console {
 		// TODO(therjak): clear typing area
 		c.backScroll = 0
-		// TODO(therjak): return to the bottom of the command history
+		history.Bottom()
 
 		if cls.state == ca_connected {
 			inputActivate()

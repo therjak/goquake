@@ -43,6 +43,10 @@ func (h *History) Down() {
 	}
 }
 
+func (h *History) Bottom() {
+	h.idx = len(h.txt)
+}
+
 func (h *History) Add(s string) {
 	if strings.TrimSpace(s) != "" && (len(h.txt) == 0 || h.txt[len(h.txt)-1] != s) {
 		h.txt = append(h.txt, s)
