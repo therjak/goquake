@@ -287,3 +287,33 @@ func TestListAliasesSorted(t *testing.T) {
 		t.Errorf("log = %q, want %q", got, want)
 	}
 }
+
+func TestEmptyAliasName(t *testing.T) {
+	buf := conlog.NewBuffer(16)
+	orig := conlog.Default()
+	conlog.SetDefault(buf)
+	t.Cleanup(func() { conlog.SetDefault(orig) })
+
+	al := New()
+	cmds := cmd.New()
+	if err := al.Commands(cmds); err != nil {
+		t.Fatal(err)
+	}
+	cb := cbuf.CommandBuffer{}
+	cb.SetCommandExecutors([]cbuf.Efunc{
+		cmds.Execute(),
+		al.Execute(),
+	})
+
+	cb.AddText("alias \"\" \"echo hi\"\nalias \"   \" \"echo hi\"\n")
+	if err := cb.Execute(); err != nil {
+		t.Fatalf("Execute() err = %v", err)
+	}
+	if len(*al) != 0 {
+		t.Fatalf("len(*al) = %d, want 0", len(*al))
+	}
+	want := "Alias name cannot be empty\nAlias name cannot be empty\n"
+	if got := string(buf.Dump()); got != want {
+		t.Errorf("log = %q, want %q", got, want)
+	}
+}

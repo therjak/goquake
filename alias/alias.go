@@ -73,6 +73,10 @@ func (al *Aliases) setAlias(args []cbuf.QArg) {
 	// join the parts, the parts have '"' already removed
 	// len(args) > 1,
 	name := strings.ToLower(args[0].String())
+	if strings.TrimSpace(name) == "" {
+		conlog.Printf("Alias name cannot be empty\n")
+		return
+	}
 	command := join(args[1:], " ")
 	(*al)[name] = strings.TrimSpace(command) + "\n"
 }
