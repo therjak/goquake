@@ -37,8 +37,7 @@ func (al *Aliases) listAliases() {
 		return
 	}
 	for _, k := range slices.Sorted(maps.Keys(al.m)) {
-		// each alias value ends with a '\n'
-		conlog.Printf("  %s: %s", k, al.m[k])
+		conlog.Printf("  %s: %s\n", k, al.m[k])
 	}
 	conlog.Printf("%v alias command(s)\n", len(al.m))
 }
@@ -46,7 +45,7 @@ func (al *Aliases) listAliases() {
 func (al *Aliases) printAlias(arg cbuf.QArg) {
 	name := strings.ToLower(arg.String())
 	if v, ok := al.m[name]; ok {
-		conlog.Printf("  %s: %s", name, v)
+		conlog.Printf("  %s: %s\n", name, v)
 	}
 }
 
@@ -83,7 +82,7 @@ func (al *Aliases) setAlias(args []cbuf.QArg) {
 	if al.m == nil {
 		al.m = make(map[string]string)
 	}
-	al.m[name] = strings.TrimSpace(command) + "\n"
+	al.m[name] = strings.TrimSpace(command)
 }
 
 func (al *Aliases) unalias() func(a cbuf.Arguments) error {
