@@ -48,8 +48,7 @@ func (root osFS) Close() error {
 
 func (root osFS) resolve(name string) string {
 	// Clean the path so that it cannot possibly begin with ../.
-	name = path.Clean("/" + name)
-	return filepath.Join(string(root), name)
+	return filepath.Join(string(root), cleanPath(name))
 }
 
 func (root osFS) Open(name string) (File, error) {
@@ -217,7 +216,7 @@ func addDir(paths []searchPath, dir string) []searchPath {
 }
 
 func cleanPath(name string) string {
-	return path.Clean("/" + filepath.ToSlash(name))
+	return path.Clean("/" + strings.ReplaceAll(name, "\\", "/"))
 }
 
 func Stat(name string) (os.FileInfo, error) {

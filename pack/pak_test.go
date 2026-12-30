@@ -52,8 +52,8 @@ func TestPak(t *testing.T) {
 		t.Errorf("f5 contents is '%v'", string(b5))
 	}
 
-	// Case-insensitive lookups
-	for _, name := range []string{"DOC1.TXT", "Doc1.Txt", "TESTDIR/DOC4.TXT"} {
+	// Case-insensitive and backslash lookups
+	for _, name := range []string{"DOC1.TXT", "Doc1.Txt", "TESTDIR/DOC4.TXT", "testdir\\doc4.txt"} {
 		f, err := p.Open(name)
 		if err != nil {
 			t.Errorf("Open(%q) failed: %v", name, err)
@@ -106,6 +106,31 @@ func TestPakValidation(t *testing.T) {
 		b, err := io.ReadAll(r)
 		if err != nil || string(b) != "test" {
 			t.Fatalf("ReadAll = %q, %v; want %q, nil", b, err, "test")
+		}
+	})
+
+	t.Run("backslash entry name", func(t *testing.T) {
+		var e entry
+		copy(e.Name[:], "maps\\e1m1.bsp")
+		e.Offset = 12
+		e.Size = 4
+		h := header{ID: [4]byte{'P', 'A', 'C', 'K'}, Offset: 16, Size: 64}
+		path := writeTestPak(t, h, []entry{e}, []byte("test"))
+
+		p, err := NewPackReader(path)
+		if err != nil {
+			t.Fatalf("NewPackReader failed: %v", err)
+		}
+		defer p.Close()
+		for _, lookup := range []string{"maps/e1m1.bsp", "maps\\e1m1.bsp", "MAPS\\E1M1.BSP"} {
+			r, err := p.Open(lookup)
+			if err != nil {
+				t.Fatalf("Open(%q) failed: %v", lookup, err)
+			}
+			b, err := io.ReadAll(r)
+			if err != nil || string(b) != "test" {
+				t.Fatalf("ReadAll(%q) = %q, %v; want %q, nil", lookup, b, err, "test")
+			}
 		}
 	})
 

@@ -143,9 +143,24 @@ func TestSearchPathsAndGameDir(t *testing.T) {
 		t.Errorf("Open(maps) succeeded, want error for directory")
 	}
 
-	// Path traversal must not escape root.
+	// Path traversal must not escape root (both slash and backslash).
 	if _, err := Open("../outside.txt"); !os.IsNotExist(err) {
 		t.Errorf("Open(../outside.txt) = %v, want not exist", err)
+	}
+	if _, err := Open("..\\outside.txt"); !os.IsNotExist(err) {
+		t.Errorf("Open(..\\outside.txt) = %v, want not exist", err)
+	}
+
+	// Backslash path separators should be normalized on all platforms.
+	if err := os.WriteFile(filepath.Join(id1, "maps", "e1m1.bsp"), []byte("mapdata"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b, err = ReadFile("maps\\e1m1.bsp")
+	if err != nil || string(b) != "mapdata" {
+		t.Fatalf("ReadFile(maps\\e1m1.bsp) = %q, %v; want %q, nil", b, err, "mapdata")
+	}
+	if _, err := Stat("maps\\e1m1.bsp"); err != nil {
+		t.Errorf("Stat(maps\\e1m1.bsp) failed: %v", err)
 	}
 
 	// Missing file returns ErrNotExist.

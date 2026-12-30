@@ -34,10 +34,14 @@ type qfile struct {
 	size   int64
 }
 
+func normalizeName(name string) string {
+	return strings.ReplaceAll(strings.ToLower(name), "\\", "/")
+}
+
 // Open returns a io.SectionReader or nil if the pak has no entry with the
 // provided name.
 func (p *Pack) Open(name string) (*io.SectionReader, error) {
-	q, ok := p.files[strings.ToLower(name)]
+	q, ok := p.files[normalizeName(name)]
 	if !ok {
 		return nil, os.ErrNotExist
 	}
@@ -104,7 +108,7 @@ func (p *Pack) init() error {
 		if n := bytes.IndexByte(nameBytes, 0); n >= 0 {
 			nameBytes = nameBytes[:n]
 		}
-		name := strings.ToLower(string(nameBytes))
+		name := normalizeName(string(nameBytes))
 		if p.files[name] != nil {
 			return errors.New("files in pack are not unique")
 		}
