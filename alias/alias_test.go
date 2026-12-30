@@ -362,3 +362,147 @@ func TestZeroValueAliases(t *testing.T) {
 		t.Errorf("len(al.m) = %d, want 0", len(al.m))
 	}
 }
+
+func TestUnaliasErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		cmd  string
+		want string
+	}{
+		{
+			name: "missing alias",
+			cmd:  "unalias missing\n",
+			want: "No alias named missing\n",
+		},
+		{
+			name: "no args",
+			cmd:  "unalias\n",
+			want: "unalias <name> : delete alias\n",
+		},
+		{
+			name: "too many args",
+			cmd:  "unalias a b\n",
+			want: "unalias <name> : delete alias\n",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := conlog.NewBuffer(16)
+			orig := conlog.Default()
+			conlog.SetDefault(buf)
+			t.Cleanup(func() { conlog.SetDefault(orig) })
+
+			al := New()
+			cmds := cmd.New()
+			if err := al.Commands(cmds); err != nil {
+				t.Fatal(err)
+			}
+			cb := cbuf.CommandBuffer{}
+			cb.SetCommandExecutors([]cbuf.Efunc{
+				cmds.Execute(),
+				al.Execute(),
+			})
+
+			cb.AddText(tc.cmd)
+			if err := cb.Execute(); err != nil {
+				t.Fatalf("Execute() err = %v", err)
+			}
+			if got := string(buf.Dump()); got != tc.want {
+				t.Errorf("log = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestUnaliasAll(t *testing.T) {
+	buf := conlog.NewBuffer(16)
+	orig := conlog.Default()
+	conlog.SetDefault(buf)
+	t.Cleanup(func() { conlog.SetDefault(orig) })
+
+	al := New()
+	cmds := cmd.New()
+	if err := al.Commands(cmds); err != nil {
+		t.Fatal(err)
+	}
+	cb := cbuf.CommandBuffer{}
+	cb.SetCommandExecutors([]cbuf.Efunc{
+		cmds.Execute(),
+		al.Execute(),
+	})
+
+	cb.AddText("alias a one\nalias b two\nunaliasall\nalias\n")
+	if err := cb.Execute(); err != nil {
+		t.Fatalf("Execute() err = %v", err)
+	}
+	if len(al.m) != 0 {
+		t.Fatalf("len(al.m) = %d, want 0", len(al.m))
+	}
+	if got := string(buf.Dump()); got != "no alias commands found\n" {
+		t.Errorf("log = %q, want %q", got, "no alias commands found\n")
+	}
+}
+
+func TestPrintNonexistentAlias(t *testing.T) {
+	buf := conlog.NewBuffer(16)
+	orig := conlog.Default()
+	conlog.SetDefault(buf)
+	t.Cleanup(func() { conlog.SetDefault(orig) })
+
+	al := New()
+	cmds := cmd.New()
+	if err := al.Commands(cmds); err != nil {
+		t.Fatal(err)
+	}
+	cb := cbuf.CommandBuffer{}
+	cb.SetCommandExecutors([]cbuf.Efunc{
+		cmds.Execute(),
+		al.Execute(),
+	})
+
+	cb.AddText("alias missing\n")
+	if err := cb.Execute(); err != nil {
+		t.Fatalf("Execute() err = %v", err)
+	}
+	if got := string(buf.Dump()); got != "" {
+		t.Errorf("log = %q, want empty", got)
+	}
+}
+
+func TestAliasBodyForms(t *testing.T) {
+	buf := conlog.NewBuffer(16)
+	orig := conlog.Default()
+	conlog.SetDefault(buf)
+	t.Cleanup(func() { conlog.SetDefault(orig) })
+
+	al := New()
+	cmds := cmd.New()
+	if err := al.Commands(cmds); err != nil {
+		t.Fatal(err)
+	}
+	cb := cbuf.CommandBuffer{}
+	var ran []string
+	p := func(_ *cbuf.CommandBuffer, a cbuf.Arguments) (bool, error) {
+		ran = append(ran, a.Full())
+		return true, nil
+	}
+	cb.SetCommandExecutors([]cbuf.Efunc{
+		cmds.Execute(),
+		al.Execute(),
+		p,
+	})
+
+	// Multi-token unquoted command body and empty no-op command body.
+	cb.AddText("alias greet echo a b\nalias nop \"\"\ngreet\nnop\nalias\n")
+	if err := cb.Execute(); err != nil {
+		t.Fatalf("Execute() err = %v", err)
+	}
+	if len(ran) != 1 || ran[0] != "echo a b" {
+		t.Errorf("ran = %v, want [echo a b]", ran)
+	}
+	want := "  greet: echo a b\n  nop: \n2 alias command(s)\n"
+	if got := string(buf.Dump()); got != want {
+		t.Errorf("log = %q, want %q", got, want)
+	}
+}
