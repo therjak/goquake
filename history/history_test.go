@@ -136,3 +136,34 @@ func TestSaveKeepsNewest(t *testing.T) {
 		t.Errorf("oldest kept entry = %q, want %q", got, want)
 	}
 }
+
+func TestAddIgnoresEmptyAndConsecutiveDuplicates(t *testing.T) {
+	h := &History{}
+	h.Add("")
+	h.Add("   \t ")
+	if len(h.txt) != 0 {
+		t.Fatalf("len(h.txt) = %d, want 0", len(h.txt))
+	}
+
+	h.Add("map e1m1")
+	h.Up()
+	h.Add("")
+	if got := h.String(); got != "" {
+		t.Errorf("String() after Add empty = %q, want \"\"", got)
+	}
+
+	h.Up()
+	h.Add("map e1m1")
+	if len(h.txt) != 1 {
+		t.Fatalf("len(h.txt) after duplicate = %d, want 1", len(h.txt))
+	}
+	if got := h.String(); got != "" {
+		t.Errorf("String() after Add duplicate = %q, want \"\"", got)
+	}
+
+	h.Add("noclip")
+	h.Add("map e1m1")
+	if len(h.txt) != 3 {
+		t.Fatalf("len(h.txt) after non-consecutive duplicate = %d, want 3", len(h.txt))
+	}
+}

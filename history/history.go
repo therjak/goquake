@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"goquake/filesystem"
 	"goquake/protos"
@@ -43,7 +44,9 @@ func (h *History) Down() {
 }
 
 func (h *History) Add(s string) {
-	h.txt = append(h.txt, s)
+	if strings.TrimSpace(s) != "" && (len(h.txt) == 0 || h.txt[len(h.txt)-1] != s) {
+		h.txt = append(h.txt, s)
+	}
 	h.idx = len(h.txt)
 }
 
