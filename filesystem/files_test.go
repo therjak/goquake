@@ -4,6 +4,9 @@ package filesystem
 
 import (
 	"io"
+	"os"
+	"path/filepath"
+	"reflect"
 	"testing"
 
 	"goquake/pack"
@@ -15,10 +18,12 @@ func TestPackFileSystem(t *testing.T) {
 		t.Fatalf("Could not open pak: %v", err)
 	}
 	pfs := packFileSystem{p}
+	defer pfs.Close()
 	f, err := pfs.Open("doc1.txt")
 	if err != nil {
 		t.Fatalf("Could not open doc1: %v", err)
 	}
+	defer f.Close()
 	b, err := io.ReadAll(f)
 	if err != nil {
 		t.Fatalf("Could not read file: %v", err)
@@ -29,11 +34,13 @@ func TestPackFileSystem(t *testing.T) {
 }
 
 func TestFilesystemOrder(t *testing.T) {
+	UseBaseDir("")
 	UseGameDir("testdir")
 	f, err := Open("doc1.txt")
 	if err != nil {
 		t.Fatalf("No file doc1: %v", err)
 	}
+	defer f.Close()
 	b, err := io.ReadAll(f)
 	if err != nil {
 		t.Fatalf("Could not read file: %v", err)
@@ -44,11 +51,13 @@ func TestFilesystemOrder(t *testing.T) {
 }
 
 func TestFilesystemPak(t *testing.T) {
+	UseBaseDir("")
 	UseGameDir("testdir")
 	f, err := Open("doc2.txt")
 	if err != nil {
 		t.Fatalf("No file doc2: %v", err)
 	}
+	defer f.Close()
 	b, err := io.ReadAll(f)
 	if err != nil {
 		t.Fatalf("Could not read file: %v", err)
@@ -59,11 +68,13 @@ func TestFilesystemPak(t *testing.T) {
 }
 
 func TestFilesystemOs(t *testing.T) {
+	UseBaseDir("")
 	UseGameDir("testdir")
 	f, err := Open("doc5.txt")
 	if err != nil {
 		t.Fatalf("No file doc5: %v", err)
 	}
+	defer f.Close()
 	b, err := io.ReadAll(f)
 	if err != nil {
 		t.Fatalf("Could not read file: %v", err)
@@ -71,7 +82,76 @@ func TestFilesystemOs(t *testing.T) {
 	if string(b) != "good file5\n" {
 		t.Errorf("contents: %v", b)
 	}
+}
 
+func TestSearchPathsAndGameDir(t *testing.T) {
+	tmp := t.TempDir()
+	id1 := filepath.Join(tmp, "id1")
+	mod := filepath.Join(tmp, "mod")
+	if err := os.MkdirAll(filepath.Join(id1, "maps"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(mod, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(id1, "a.txt"), []byte("from id1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "a.txt"), []byte("from mod"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "outside.txt"), []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	UseBaseDir(tmp)
+	if got, want := SearchPaths(), []string{id1}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("SearchPaths after UseBaseDir: got %v, want %v", got, want)
+	}
+	b, err := ReadFile("a.txt")
+	if err != nil || string(b) != "from id1" {
+		t.Fatalf("ReadFile(a.txt) = %q, %v; want %q, nil", b, err, "from id1")
+	}
+
+	// UseGameDir("id1") should not duplicate id1.
+	UseGameDir("id1")
+	if got, want := SearchPaths(), []string{id1}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("SearchPaths after UseGameDir(id1): got %v, want %v", got, want)
+	}
+
+	// UseGameDir("mod") should prioritize mod over id1.
+	UseGameDir("mod")
+	if got, want := SearchPaths(), []string{mod, id1}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("SearchPaths after UseGameDir(mod): got %v, want %v", got, want)
+	}
+	b, err = ReadFile("a.txt")
+	if err != nil || string(b) != "from mod" {
+		t.Fatalf("ReadFile(a.txt) = %q, %v; want %q, nil", b, err, "from mod")
+	}
+
+	// Stat should work and return base name.
+	fi, err := Stat("a.txt")
+	if err != nil {
+		t.Fatalf("Stat(a.txt) failed: %v", err)
+	}
+	if fi.Name() != "a.txt" || fi.Size() != int64(len("from mod")) {
+		t.Errorf("Stat(a.txt) = (%q, %d), want (%q, %d)", fi.Name(), fi.Size(), "a.txt", len("from mod"))
+	}
+
+	// Opening a directory should fail.
+	if _, err := Open("maps"); err == nil {
+		t.Errorf("Open(maps) succeeded, want error for directory")
+	}
+
+	// Path traversal must not escape root.
+	if _, err := Open("../outside.txt"); !os.IsNotExist(err) {
+		t.Errorf("Open(../outside.txt) = %v, want not exist", err)
+	}
+
+	// Missing file returns ErrNotExist.
+	if _, err := Stat("does-not-exist.txt"); !os.IsNotExist(err) {
+		t.Errorf("Stat(missing) = %v, want not exist", err)
+	}
 }
 
 func TestExt(t *testing.T) {

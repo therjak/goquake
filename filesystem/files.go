@@ -2,42 +2,75 @@
 
 package filesystem
 
-//TODO(therjak): the pack files are never closed and ns is never cleaned. There should be an option.
-
 import (
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"goquake/filesystem/vfs"
 	"goquake/pack"
 )
 
-// vfs:
-// vfs.OS
-// vfs.BindBefore
-// vfs.NameSpace
-// -- NameSpace.Bind
-// -- NameSpace.Stat
-// -- NameSpace.Open
-// vfs.NewNameSpace
-
 var (
-	baseDir string
-	//baseNS  = vfs.NewNameSpace()
-	gameDir string
-	gameNS  vfs.NameSpace
-	mutex   sync.RWMutex
+	baseDir     string
+	gameDir     string
+	searchPaths []searchPath
+	mutex       sync.RWMutex
 )
 
 type File interface {
 	io.ReadSeekCloser
 	io.ReaderAt
+}
+
+type searchPath interface {
+	Open(name string) (File, error)
+	Stat(name string) (os.FileInfo, error)
+	Close() error
+	String() string
+}
+
+type osFS string
+
+func (root osFS) String() string {
+	return string(root)
+}
+
+func (root osFS) Close() error {
+	return nil
+}
+
+func (root osFS) resolve(name string) string {
+	// Clean the path so that it cannot possibly begin with ../.
+	name = path.Clean("/" + name)
+	return filepath.Join(string(root), name)
+}
+
+func (root osFS) Open(name string) (File, error) {
+	f, err := os.Open(root.resolve(name))
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if fi.IsDir() {
+		f.Close()
+		return nil, fmt.Errorf("open %s: is a directory", name)
+	}
+	return f, nil
+}
+
+func (root osFS) Stat(name string) (os.FileInfo, error) {
+	return os.Stat(root.resolve(name))
 }
 
 type packFileSystem struct {
@@ -64,7 +97,7 @@ func (f *fileInfo) Size() int64 {
 	return f.size
 }
 func (f *fileInfo) Mode() fs.FileMode {
-	return 0
+	return 0444
 }
 func (f *fileInfo) ModTime() time.Time {
 	return time.Time{}
@@ -76,27 +109,30 @@ func (f *fileInfo) Sys() any {
 	return nil
 }
 
-func (p packFileSystem) Open(path string) (io.ReadSeekCloser, error) {
+func (p packFileSystem) Open(name string) (File, error) {
 	// inside a pack file there is no 'root'. all files are relative to '.'
-	path = strings.TrimPrefix(path, "/")
-	f, err := p.p.Open(path)
-	return &closer{f}, err
+	name = strings.TrimPrefix(name, "/")
+	f, err := p.p.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return &closer{f}, nil
 }
 
-func (p packFileSystem) stat(path string) (os.FileInfo, error) {
-	path = strings.TrimPrefix(path, "/")
-	f, err := p.p.Open(path)
+func (p packFileSystem) Stat(name string) (os.FileInfo, error) {
+	name = strings.TrimPrefix(name, "/")
+	f, err := p.p.Open(name)
 	if err != nil {
 		return nil, err
 	}
 	return &fileInfo{
-		name: path,
+		name: path.Base(name),
 		size: f.Size(),
 	}, nil
 }
 
-func (p packFileSystem) Stat(path string) (os.FileInfo, error) {
-	return p.stat(path)
+func (p packFileSystem) Close() error {
+	return p.p.Close()
 }
 
 func (p packFileSystem) String() string {
@@ -115,32 +151,54 @@ func BaseDir() string {
 	return baseDir
 }
 
+func SearchPaths() []string {
+	mutex.RLock()
+	defer mutex.RUnlock()
+	res := make([]string, len(searchPaths))
+	for i, sp := range searchPaths {
+		res[i] = sp.String()
+	}
+	return res
+}
+
+func closePaths(paths []searchPath) {
+	for _, sp := range paths {
+		sp.Close()
+	}
+}
+
 func UseBaseDir(dir string) {
 	mutex.Lock()
 	defer mutex.Unlock()
+	closePaths(searchPaths)
 	baseDir = dir
 	root := filepath.Join(baseDir, "id1")
 	gameDir = root
-	gameNS = vfs.NameSpace{}
-	gameNS.Bind("/", vfs.OS(root), "/", vfs.BindReplace)
-	useDir(&gameNS, root)
+	paths := addDir(nil, root)
+	slices.Reverse(paths)
+	searchPaths = paths
 }
 
 func UseGameDir(dir string) {
 	mutex.Lock()
 	defer mutex.Unlock()
-	gameNS = vfs.NameSpace{}
+	closePaths(searchPaths)
 	root := filepath.Join(baseDir, "id1")
-	gameNS.Bind("/", vfs.OS(root), "/", vfs.BindReplace)
-	useDir(&gameNS, root)
+	paths := addDir(nil, root)
 	gameDir = filepath.Join(baseDir, dir)
-	gameNS.Bind("/", vfs.OS(dir), "/", vfs.BindBefore)
-	useDir(&gameNS, gameDir)
+	if gameDir != root {
+		paths = addDir(paths, gameDir)
+	}
+	slices.Reverse(paths)
+	searchPaths = paths
 }
 
-func useDir(ns *vfs.NameSpace, dir string) {
-	// 1) Add pak[i].pak files to the beginning order high number to low number
-	// 2) add quakespasm.pak to the beginning
+func addDir(paths []searchPath, dir string) []searchPath {
+	// Appended from lowest to highest priority (reversed by caller):
+	// 1) OS directory
+	// 2) pak[i].pak files in ascending order (so higher numbers take precedence)
+	// 3) quakespasm.pak (highest priority)
+	paths = append(paths, osFS(dir))
 	for i := 0; ; i++ {
 		pfn := fmt.Sprintf("pak%d.pak", i)
 		pfp := filepath.Join(dir, pfn)
@@ -148,34 +206,58 @@ func useDir(ns *vfs.NameSpace, dir string) {
 		if err != nil {
 			break
 		}
-		ns.Bind("/", packFileSystem{p}, "/", vfs.BindBefore)
+		paths = append(paths, packFileSystem{p})
 	}
 	qsm := filepath.Join(dir, "quakespasm.pak")
 	qsmp, err := pack.NewPackReader(qsm)
 	if err == nil {
-		ns.Bind("/", packFileSystem{qsmp}, "/", vfs.BindBefore)
+		paths = append(paths, packFileSystem{qsmp})
 	}
+	return paths
 }
 
-func Stat(path string) (os.FileInfo, error) {
+func cleanPath(name string) string {
+	return path.Clean("/" + filepath.ToSlash(name))
+}
+
+func Stat(name string) (os.FileInfo, error) {
 	mutex.RLock()
 	defer mutex.RUnlock()
-	return gameNS.Stat(path)
+	clean := cleanPath(name)
+	var err error
+	for _, sp := range searchPaths {
+		fi, err1 := sp.Stat(clean)
+		if err1 == nil {
+			return fi, nil
+		}
+		if err == nil || os.IsNotExist(err) {
+			err = err1
+		}
+	}
+	if err == nil {
+		err = &os.PathError{Op: "stat", Path: name, Err: os.ErrNotExist}
+	}
+	return nil, err
 }
 
 func Open(name string) (File, error) {
 	mutex.RLock()
 	defer mutex.RUnlock()
-	nf, err := gameNS.Open(filepath.Join("/", name))
-	if err != nil {
-		return nil, err
+	clean := cleanPath(name)
+	var err error
+	for _, sp := range searchPaths {
+		f, err1 := sp.Open(clean)
+		if err1 == nil {
+			return f, nil
+		}
+		if err == nil || os.IsNotExist(err) {
+			err = err1
+		}
 	}
-	f, ok := nf.(File)
-	if !ok {
-		f.Close()
-		return nil, os.ErrNotExist
+	if err == nil {
+		err = &os.PathError{Op: "open", Path: name, Err: os.ErrNotExist}
 	}
-	return f, nil
+	return nil, err
 }
 
 func ReadFile(name string) ([]byte, error) {
